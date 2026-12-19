@@ -15,67 +15,59 @@
             var initials = string.Concat(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
         }
         <div class="fx-shell">
-            <div class="fx-scrim @(menuOpen ? "open" : "")" @onclick="CloseMenu"></div>
-            <aside class="fx-side @(menuOpen ? "open" : "")">
-                <div class="fx-brand"><span class="fx-logo">🔧</span>FixItHub</div>
-                <nav class="fx-nav" @onclick="CloseMenu">
-                    <div class="fx-nav-label">Menu</div>
-                    <NavLink href="/dashboard" Match="NavLinkMatch.All"><span class="ico">🏠</span>Dashboard</NavLink>
+            <aside class="fx-side">
+                <div class="fx-brand">FixItHub</div>
+                <nav class="fx-nav">
+                    <NavLink href="/dashboard" Match="NavLinkMatch.All">Dashboard</NavLink>
                     @if (role == "Resident")
                     {
-                        <NavLink href="/resident/requests" Match="NavLinkMatch.All"><span class="ico">📋</span>My requests</NavLink>
-                        <NavLink href="/resident/requests/new" Match="NavLinkMatch.All"><span class="ico">➕</span>New request</NavLink>
+                        <NavLink href="/resident/requests" Match="NavLinkMatch.All">My requests</NavLink>
+                        <NavLink href="/resident/requests/new" Match="NavLinkMatch.All">New request</NavLink>
                     }
                     else if (role == "Technician")
                     {
-                        <NavLink href="/technician/requests" Match="NavLinkMatch.All"><span class="ico">🛠️</span>My jobs</NavLink>
+                        <NavLink href="/technician/requests" Match="NavLinkMatch.All">My jobs</NavLink>
                     }
                     else if (role == "Coordinator")
                     {
-                        <NavLink href="/coordinator/requests" Match="NavLinkMatch.All"><span class="ico">📋</span>All requests</NavLink>
-                        <NavLink href="/coordinator/categories" Match="NavLinkMatch.All"><span class="ico">🗂️</span>Categories</NavLink>
-                        <NavLink href="/coordinator/technicians" Match="NavLinkMatch.All"><span class="ico">👷</span>Technicians</NavLink>
-                        <NavLink href="/coordinator/reports" Match="NavLinkMatch.All"><span class="ico">📊</span>Reports</NavLink>
+                        <NavLink href="/coordinator/requests" Match="NavLinkMatch.All">All requests</NavLink>
+                        <NavLink href="/coordinator/categories" Match="NavLinkMatch.All">Categories</NavLink>
+                        <NavLink href="/coordinator/technicians" Match="NavLinkMatch.All">Technicians</NavLink>
+                        <NavLink href="/coordinator/reports" Match="NavLinkMatch.All">Reports</NavLink>
                     }
-                    <div class="fx-nav-label">Assistant</div>
-                    <NavLink href="/assistant" Match="NavLinkMatch.Prefix"><span class="ico">🤖</span>FixItHub Assistant</NavLink>
+                    <NavLink href="/assistant" Match="NavLinkMatch.Prefix">Assistant</NavLink>
                     @if (role != "Coordinator")
                     {
-                        <div class="fx-nav-label">Offline</div>
-                        <NavLink href="/sync" Match="NavLinkMatch.All"><span class="ico">🔄</span>Sync</NavLink>
+                        <NavLink href="/sync" Match="NavLinkMatch.All">Sync</NavLink>
                     }
-                    <div class="fx-nav-label">App</div>
-                    <NavLink href="/diagnostics" Match="NavLinkMatch.All"><span class="ico">📈</span>Read log</NavLink>
-                    <a href="#" @onclick="OpenAbout" @onclick:preventDefault="true"><span class="ico">ℹ️</span>About &amp; diagnostics</a>
+                    <NavLink href="/diagnostics" Match="NavLinkMatch.All">Read log</NavLink>
                 </nav>
-                <div class="fx-side-foot">Signed in as<br /><strong class="text-white">@name</strong></div>
             </aside>
             <div class="fx-main">
-                <header class="fx-top">
-                    <button class="fx-burger" aria-label="Open menu" @onclick="ToggleMenu">☰</button>
-                    <span class="d-none d-md-inline muted">Maintenance workflow</span>
-                    <div class="who ms-auto">
-                        <div class="text-end d-none d-sm-block"><div class="fw-semibold">@name</div><div class="muted small">@role</div></div>
-                        <div class="fx-avatar">@initials</div>
-                        <button class="btn btn-outline-secondary btn-sm" @onclick="Logout">Log out</button>
-                    </div>
-                </header>
                 <main class="fx-content">@Body</main>
             </div>
+            <footer class="fx-top">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="fx-avatar">@initials</div>
+                    <div><div class="fw-semibold">@name</div><div class="muted small">@role</div></div>
+                </div>
+                <div class="d-flex align-items-center gap-3">
+                    <a href="#" class="text-white" @onclick="OpenAbout" @onclick:preventDefault="true">About</a>
+                    <button class="btn btn-sm" @onclick="Logout">Log out</button>
+                </div>
+            </footer>
         </div>
     </Authorized>
     <NotAuthorized>
         <div class="fx-public">
-            <div class="fx-brand"><span class="fx-logo">🔧</span>FixItHub</div>
+            <div class="fx-brand">FixItHub</div>
             @Body
-            <p class="text-center mt-3"><a href="#" @onclick="OpenAbout" @onclick:preventDefault="true">ℹ️ About &amp; diagnostics</a></p>
+            <p class="text-center mt-3"><a href="#" @onclick="OpenAbout" @onclick:preventDefault="true">About</a></p>
         </div>
     </NotAuthorized>
 </AuthorizeView>
 
 @code {
-    private bool menuOpen;
-
     protected override async Task OnInitializedAsync()
     {
         // App start with an existing session (e.g. signed in before the category cache existed): top the cache up in the background.
@@ -83,8 +75,6 @@
     }
 
     private Task OpenAbout() => Native.OpenAboutAsync();
-    private void ToggleMenu() => menuOpen = !menuOpen;
-    private void CloseMenu() => menuOpen = false;
 
     private async Task Logout()
     {

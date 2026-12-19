@@ -1,0 +1,13 @@
+@inject NavigationManager Navigation
+
+@code {
+    protected override void OnInitialized()
+    {
+        var relative = Navigation.ToBaseRelativePath(Navigation.Uri);
+        var path = relative.Split('?', '#')[0];
+        var target = string.IsNullOrEmpty(path) || path.StartsWith("login", StringComparison.OrdinalIgnoreCase) || path.StartsWith("register", StringComparison.OrdinalIgnoreCase)
+            ? "/login"
+            : $"/login?returnUrl={Uri.EscapeDataString("/" + path)}";
+        Navigation.NavigateTo(target, replace: true);
+    }
+}

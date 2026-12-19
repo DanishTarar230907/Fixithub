@@ -1,0 +1,70 @@
+@page "/register"
+@using System.ComponentModel.DataAnnotations
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.TokenStore Tokens
+
+<div class="fx-auth-card">
+    <h1>Create your account</h1>
+    <p class="muted mb-4">Residents can report issues and follow their progress.</p>
+
+    <AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+
+    <EditForm Model="Form" OnValidSubmit="SubmitRegistration" novalidate>
+        <DataAnnotationsValidator />
+        <div class="mb-3">
+            <label class="form-label" for="name">Full name</label>
+            <InputText id="name" class="form-control" autocomplete="name" @bind-Value="Form.DisplayName" />
+            <ValidationMessage For="() => Form.DisplayName" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="email">Email</label>
+            <InputText id="email" class="form-control" type="email" autocomplete="username" @bind-Value="Form.Email" />
+            <ValidationMessage For="() => Form.Email" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="pw">Password</label>
+            <InputText id="pw" class="form-control" type="password" autocomplete="new-password" @bind-Value="Form.Password" />
+            <div class="form-text">At least 8 characters.</div>
+            <ValidationMessage For="() => Form.Password" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="pw2">Confirm password</label>
+            <InputText id="pw2" class="form-control" type="password" autocomplete="new-password" @bind-Value="Form.Confirm" />
+            <ValidationMessage For="() => Form.Confirm" />
+        </div>
+        <button class="btn btn-primary w-100 py-2" type="submit" disabled="@Busy">@(Busy ? "Creating account…" : "Create resident account")</button>
+    </EditForm>
+
+    <p class="text-center mt-4 mb-0">Already registered? <a href="/login">Sign in</a></p>
+</div>
+
+@code {
+    private RegisterForm Form { get; set; } = new();
+    private string? Error;
+    private bool Busy;
+
+    private async Task SubmitRegistration()
+    {
+        Busy = true; Error = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/auth/register", new RegisterRequest(Form.Email.Trim(), Form.Password, Form.DisplayName.Trim()));
+            if (!response.IsSuccessStatusCode) { Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Registration failed."); return; }
+            var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
+            if (token is null) { Navigation.NavigateTo("/login"); return; }
+            await Tokens.SaveAsync(token);
+            Navigation.NavigateTo("/dashboard", replace: true);
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private sealed class RegisterForm
+    {
+        [Required(ErrorMessage = "Enter your name.")] [StringLength(80)] public string DisplayName { get; set; } = "";
+        [Required(ErrorMessage = "Enter your email address.")] [EmailAddress(ErrorMessage = "Enter a valid email address.")] public string Email { get; set; } = "";
+        [Required(ErrorMessage = "Choose a password.")] [MinLength(8, ErrorMessage = "Use at least 8 characters.")] [RegularExpression(@".*\d.*", ErrorMessage = "Include at least one number.")] public string Password { get; set; } = "";
+        [Required(ErrorMessage = "Confirm your password.")] [Compare(nameof(Password), ErrorMessage = "Passwords do not match.")] public string Confirm { get; set; } = "";
+    }
+}

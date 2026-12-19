@@ -1,0 +1,237 @@
+@page "/requests/{Id:guid}"
+@page "/technician/requests/{Id:guid}"
+@attribute [Authorize]
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.OfflineStore Store
+@inject MauiApp3.Services.TokenStore Tokens
+@inject IRequestReadService Reads
+@inject IReadCacheInvalidator ReadCache
+
+<div class="mb-3 d-flex flex-wrap align-items-center gap-3">
+    <a href="#" @onclick:preventDefault="true" @onclick="GoBack">← Back to requests</a>
+    <button class="btn btn-sm btn-outline-primary" type="button" disabled="@(Loading || Busy)" @onclick="() => LoadAsync(force: true)">↻ Refresh</button>
+    @if (Read is not null && Request is not null) { <DataSourceBadge Source="Read.Source" RetrievedAtUtc="Read.RetrievedAtUtc" IsStale="Read.IsStale" /> }
+</div>
+@if (Read?.Notice is { Length: > 0 } readNotice && Request is not null) { <AlertBox Message="@readNotice" Type="warning" /> }
+@if (Error is not null && !Loading) { <button class="btn btn-primary mb-3" type="button" @onclick="() => LoadAsync(force: true)">Retry</button> }
+
+<AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+<AlertBox Message="@Notice" Type="@NoticeType" OnDismiss="() => Notice = null" />
+<LoadingSpinner IsLoading="Loading" Rows="1" />
+
+@if (Request is not null)
+{
+    <div class="fx-page-head">
+        <div>
+            <h1>@Request.Title</h1>
+            <p>Submitted @Request.SubmittedAtUtc.ToLocalTime().ToString("f") · @UiHelpers.Ago(Request.SubmittedAtUtc)</p>
+        </div>
+        <div class="d-flex gap-2"><StatusBadge Status="Request.Status" /><PriorityBadge Priority="Request.Priority" /></div>
+    </div>
+
+    <div class="fx-split">
+        <div class="d-flex flex-column gap-3">
+            <div class="fx-card">
+                <h5>Description</h5>
+                <p style="white-space:pre-wrap">@Request.Description</p>
+                <div class="fx-grid mt-3" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+                    <div><div class="muted small">Location</div><div class="fw-semibold">📍 @Request.Location</div></div>
+                    <div><div class="muted small">Category</div><div class="fw-semibold">🗂️ @Request.Category.Name</div></div>
+                    <div><div class="muted small">Resident</div><div class="fw-semibold">🙋 @(Request.ResidentName ?? "—")</div></div>
+                    <div><div class="muted small">Technician</div><div class="fw-semibold">👷 @(Request.TechnicianName ?? "Not assigned")</div></div>
+                </div>
+            </div>
+            <div class="fx-card"><WorkUpdateList Updates="Request.Updates" TotalMinutes="Request.TotalMinutes" /></div>
+        </div>
+
+        <div class="d-flex flex-column gap-3">
+            @if (Role == "Coordinator" && (Request.Status == RequestStatus.Submitted || Request.Status == RequestStatus.Assigned))
+            {
+                <div class="fx-card">
+                    <h5>@(Request.Status == RequestStatus.Submitted ? "Assign technician" : "Reassign technician")</h5>
+                    @if (Technicians.Count == 0)
+                    {
+                        <p class="muted">No available technician has the <strong>@Request.Category.Name</strong> skill.</p>
+                    }
+                    else
+                    {
+                        <TechnicianPicker Technicians="Technicians" SelectedId="SelectedTechnician" OnSelected="id => SelectedTechnician = id" />
+                        <button class="btn btn-primary w-100 mt-3" disabled="@(SelectedTechnician is null || Busy)" @onclick="Assign">Assign</button>
+                    }
+                </div>
+            }
+
+            @if (Role == "Technician" && Request.Status == RequestStatus.Assigned)
+            {
+                <div class="fx-card">
+                    <h5>Ready to begin?</h5>
+                    <p class="muted">Starting moves the request to <strong>In progress</strong>.</p>
+                    <button class="btn btn-primary w-100" disabled="@Busy" @onclick="Start">Start work</button>
+                </div>
+            }
+
+            @if (Role == "Technician" && Request.Status == RequestStatus.InProgress)
+            {
+                <div class="fx-card">
+                    <h5>Log work</h5>
+                    <EditForm Model="Work" OnValidSubmit="SubmitWork" novalidate>
+                        <DataAnnotationsValidator />
+                        <div class="mb-3">
+                            <label class="form-label">What did you do?</label>
+                            <InputTextArea class="form-control" rows="3" @bind-Value="Work.Note" />
+                            <ValidationMessage For="() => Work.Note" />
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Minutes spent</label>
+                            <InputNumber class="form-control" @bind-Value="Work.Minutes" />
+                            <ValidationMessage For="() => Work.Minutes" />
+                        </div>
+                        <div class="form-check mb-2">
+                            <InputCheckbox class="form-check-input" id="done" @bind-Value="Work.Complete" />
+                            <label class="form-check-label" for="done">Mark the request as completed</label>
+                        </div>
+                        @if (Work.Complete)
+                        {
+                            <div class="mb-3">
+                                <label class="form-label">Completion summary</label>
+                                <InputTextArea class="form-control" rows="2" @bind-Value="Work.Summary" />
+                                <ValidationMessage For="() => Work.Summary" />
+                            </div>
+                        }
+                        <button class="btn btn-primary w-100" type="submit" disabled="@Busy">@(Busy ? "Saving…" : "Save work")</button>
+                    </EditForm>
+                </div>
+            }
+
+            @if (Role == "Resident" && (Request.Status == RequestStatus.Submitted || Request.Status == RequestStatus.Assigned))
+            {
+                <div class="fx-card">
+                    <h5>Need to cancel?</h5>
+                    <p class="muted">You can cancel until work has started.</p>
+                    <button class="btn btn-outline-danger w-100" disabled="@Busy" @onclick="() => ConfirmCancel = true">Cancel request</button>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+<ConfirmDialog Visible="ConfirmCancel" Title="Cancel this request?" Message="This cannot be undone. The maintenance team will be notified." ConfirmText="Yes, cancel it" CancelText="Keep it"
+               OnConfirmed="Cancel" OnCancelled="() => ConfirmCancel = false" />
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private RequestDetailDto? Request;
+    private List<TechnicianDto> Technicians = [];
+    private Guid? SelectedTechnician;
+    private WorkForm Work = new();
+    private string Role = "";
+    private bool Loading = true;
+    private bool Busy;
+    private bool ConfirmCancel;
+    private string? Error;
+    private string? Notice;
+    private string NoticeType = "success";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        Role = (await Tokens.GetAsync())?.Role ?? "";
+        await LoadAsync();
+    }
+
+    private ReadResult<RequestDetailDto>? Read;
+
+    private async Task LoadAsync(bool force = false)
+    {
+        Loading = Request is null || force; Error = null;
+        try
+        {
+            Read = await Reads.GetAsync(Id, force);
+            Request = Read.Data;
+            if (Request is null) { Error = Read.Notice ?? "Unable to load this request."; return; }
+            Technicians = [];
+            SelectedTechnician = null;
+            // Assignment needs the live technician list, so it is only fetched when the server was reached.
+            if (Read.Source == DataSource.Remote && Role == "Coordinator" && (Request.Status == RequestStatus.Submitted || Request.Status == RequestStatus.Assigned))
+                Technicians = await Http.GetFromJsonAsync<List<TechnicianDto>>($"api/management/technicians?categoryId={Request.Category.Id}&available=true") ?? [];
+        }
+        catch (ReadAuthorizationException ex) { Request = null; Navigation.NavigateTo(ex.Forbidden ? "/unauthorized" : "/login", replace: true); }
+        catch (Exception ex) { Request = null; Error = ex is RemoteReadException ? ex.Message : FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Loading = false; }
+    }
+
+    private void GoBack() => Navigation.NavigateTo(Role switch { "Technician" => "/technician/requests", "Coordinator" => "/coordinator/requests", _ => "/resident/requests" });
+
+    private async Task Act(Func<Task<HttpResponseMessage>> call, string success)
+    {
+        Busy = true; Error = null; Notice = null;
+        try
+        {
+            using var response = await call();
+            if (!response.IsSuccessStatusCode) { Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "The action failed."); return; }
+            Notice = success; NoticeType = "success";
+            await ReadCache.InvalidateRequestAsync(Id);   // after the server committed: drop this request's detail and the saved lists
+            await LoadAsync(force: true);
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private Task Assign() => SelectedTechnician is { } tech ? Act(() => Http.PostAsJsonAsync($"api/requests/{Id}/assign", new AssignRequest(tech)), "Technician assigned.") : Task.CompletedTask;
+    private Task Start() => Act(() => Http.PostAsync($"api/requests/{Id}/start", null), "Work started.");
+    private async Task Cancel() { ConfirmCancel = false; await Act(() => Http.PostAsync($"api/requests/{Id}/cancel", null), "Request cancelled."); }
+
+    private async Task SubmitWork()
+    {
+        var note = new WorkNoteRequest(Work.Note.Trim(), Work.Minutes, Work.Complete ? Work.Summary?.Trim() : null);
+        Busy = true; Error = null; Notice = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync($"api/requests/{Id}/work", note);
+            if (!response.IsSuccessStatusCode) { Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Could not save the work."); return; }
+            Work = new(); Notice = "Work saved."; NoticeType = "success";
+            await ReadCache.InvalidateRequestAsync(Id);
+            await LoadAsync(force: true);
+        }
+        catch (Exception ex) when (FixItHub.Client.ApiErrors.IsOffline(ex))
+        {
+            try
+            {
+                var session = await Tokens.GetAsync();
+                if (session is not null && Guid.TryParse(session.UserId, out var ownerId))
+                {
+                    // Built explicitly: the API's stale-note check reads "requestId" while the note record binds "RequestId/Note/...".
+                    var payload = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["requestId"] = Id,
+                        ["RequestId"] = Id,
+                        ["Note"] = note.Note,
+                        ["MinutesSpent"] = note.MinutesSpent,
+                        ["CompletionSummary"] = note.CompletionSummary
+                    }.ToJsonString();
+                    await Store.EnqueueAsync(new MauiApp3.Services.SyncQueueItem { OwnerUserId = ownerId, OperationType = "TechnicianWorkNote", Payload = payload });
+                    Work = new(); Notice = "You are offline. The work note was saved on this device and will sync later."; NoticeType = "warning";
+                }
+                else Error = "Sign in again before saving offline work.";
+            }
+            catch (Exception queueError) { Error = "Could not save the note on this device: " + queueError.Message; }
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private sealed class WorkForm : System.ComponentModel.DataAnnotations.IValidatableObject
+    {
+        [System.ComponentModel.DataAnnotations.Required(ErrorMessage = "Describe the work you did.")] public string Note { get; set; } = "";
+        [System.ComponentModel.DataAnnotations.Range(1, 1440, ErrorMessage = "Enter between 1 and 1440 minutes.")] public int Minutes { get; set; } = 30;
+        public bool Complete { get; set; }
+        public string? Summary { get; set; }
+
+        public IEnumerable<System.ComponentModel.DataAnnotations.ValidationResult> Validate(System.ComponentModel.DataAnnotations.ValidationContext context)
+        {
+            if (Complete && string.IsNullOrWhiteSpace(Summary))
+                yield return new("Add a short completion summary.", [nameof(Summary)]);
+        }
+    }
+}

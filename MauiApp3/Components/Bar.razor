@@ -1,0 +1,6 @@
+<div class="fx-bar-row">
+    <span>@Label</span>
+    <div class="fx-bar" role="img" aria-label="@Label: @Value"><span style="width:@(Math.Round(100.0 * Value / Math.Max(1, Max)))%"></span></div>
+    <strong class="text-end">@Value</strong>
+</div>
+@code { [Parameter] public string Label { get; set; } = ""; [Parameter] public int Value { get; set; } [Parameter] public int Max { get; set; } = 1; }

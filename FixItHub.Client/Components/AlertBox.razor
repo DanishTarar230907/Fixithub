@@ -1,0 +1,14 @@
+@if (!string.IsNullOrWhiteSpace(Message))
+{
+    <div class="alert alert-@Type d-flex align-items-start gap-2" role="alert">
+        <span aria-hidden="true">@Icon</span>
+        <div class="flex-grow-1">@Message</div>
+        @if (OnDismiss.HasDelegate) { <button type="button" class="btn-close" aria-label="Dismiss" @onclick="OnDismiss"></button> }
+    </div>
+}
+@code {
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public string Type { get; set; } = "info";
+    [Parameter] public EventCallback OnDismiss { get; set; }
+    private string Icon => Type switch { "danger" => "⛔", "success" => "✅", "warning" => "⚠️", _ => "ℹ️" };
+}

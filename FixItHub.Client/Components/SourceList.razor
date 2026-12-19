@@ -1,0 +1,16 @@
+@if (Sources.Count > 0)
+{
+    <div class="fx-sources" aria-label="Sources">
+        <span class="muted small me-2">Sources:</span>
+        @for (var i = 0; i < Sources.Count; i++)
+        {
+            var source = Sources[i]; var number = i + 1;
+            <button type="button" class="btn btn-sm btn-outline-secondary fx-source" title="@source.Id" @onclick="() => OnSelected.InvokeAsync(source)">[@number] @source.Title <span class="muted">· @Kind(source.Kind)</span></button>
+        }
+    </div>
+}
+@code {
+    [Parameter] public IReadOnlyList<SourceRefDto> Sources { get; set; } = [];
+    [Parameter] public EventCallback<SourceRefDto> OnSelected { get; set; }
+    private static string Kind(string kind) => kind switch { "request" => "request", "work" => "work note", "category" => "category", "knowledge" => "policy", _ => kind };
+}

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="MauiApp3.AboutPage"
+             Title="About &amp; Diagnostics">
+    <!-- Native MAUI page: shows platform-specific styling and values from the injected platform service. -->
+    <ContentPage.Padding>
+        <OnPlatform x:TypeArguments="Thickness" Default="20">
+            <On Platform="WinUI" Value="40,24" />
+            <On Platform="Android" Value="16" />
+            <On Platform="iOS, MacCatalyst" Value="20,40,20,20" />
+        </OnPlatform>
+    </ContentPage.Padding>
+    <ScrollView>
+        <VerticalStackLayout Spacing="14" MaximumWidthRequest="720">
+            <Label Text="🔧 FixItHub" FontSize="32" FontAttributes="Bold">
+                <Label.TextColor>
+                    <OnPlatform x:TypeArguments="Color" Default="#0d6efd">
+                        <On Platform="WinUI" Value="#0b5ed7" />
+                        <On Platform="Android" Value="#198754" />
+                    </OnPlatform>
+                </Label.TextColor>
+            </Label>
+            <Label x:Name="PlatformBanner" FontSize="14" />
+            <Border StrokeThickness="1" Padding="16" StrokeShape="RoundRectangle 12">
+                <Grid x:Name="InfoGrid" ColumnDefinitions="140,*" RowSpacing="8" ColumnSpacing="12" />
+            </Border>
+            <Label x:Name="ApiStatus" FontSize="14" />
+            <HorizontalStackLayout Spacing="10">
+                <Button Text="Check API connection" Clicked="OnCheckApi" />
+                <Button Text="Refresh" Clicked="OnRefresh" />
+                <Button Text="← Back to app" Clicked="OnBack" />
+            </HorizontalStackLayout>
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

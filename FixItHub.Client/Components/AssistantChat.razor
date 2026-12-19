@@ -1,0 +1,90 @@
+@inject IAssistantClient Client
+
+<div class="fx-card fx-chat">
+    <AlertBox Message="@LoadError" Type="danger" />
+    @if (LoadError is not null) { <button class="btn btn-sm btn-primary mb-3" type="button" @onclick="LoadHistoryAsync">Retry loading</button> }
+    <LoadingSpinner IsLoading="LoadingHistory" Rows="1" />
+
+    <div class="fx-chat-log" aria-live="polite">
+        @if (!LoadingHistory && Messages.Count == 0 && PendingQuestion is null)
+        {
+            <p class="muted">Ask about your requests, recorded work, service categories or maintenance policy. Answers cite the records they come from.</p>
+        }
+        @foreach (var message in Messages) { <ChatMessage Message="message" OnSourceSelected="OnSourceSelected" /> }
+        @if (PendingQuestion is not null)
+        {
+            <div class="fx-msg fx-msg-user fx-msg-pending" data-role="Pending"><div class="fx-msg-body" style="white-space:pre-wrap">@PendingQuestion</div></div>
+        }
+        @if (Sending) { <div class="muted fx-typing" role="status">FixItHub Assistant is thinking…</div> }
+    </div>
+
+    <AlertBox Message="@SendError" Type="danger" />
+
+    <form @onsubmit="SendAsync" @onsubmit:preventDefault="true">
+        <div class="d-flex gap-2 align-items-end">
+            <textarea class="form-control" rows="2" maxlength="@MaxQuestionLength" aria-label="Question" placeholder="Ask a question…" disabled="@Sending" @bind="Question" @bind:event="oninput"></textarea>
+            <button class="btn btn-primary" type="submit" disabled="@(Sending || string.IsNullOrWhiteSpace(Question))">@(SendError is null ? "Send" : "Retry")</button>
+        </div>
+        <div class="muted small text-end mt-1">@(Question?.Length ?? 0)/@MaxQuestionLength</div>
+    </form>
+</div>
+
+@code {
+    private Guid? activeId;
+    private Guid? pendingClientMessageId;
+    private bool historyLoadedFor;
+
+    /// <summary>The conversation to show; null starts a new one on the first question.</summary>
+    [Parameter] public Guid? ConversationId { get; set; }
+    [Parameter] public int MaxQuestionLength { get; set; } = 500;
+    /// <summary>Raised when the first question created a conversation, and after every answered question (so the list can refresh).</summary>
+    [Parameter] public EventCallback<Guid> OnConversationChanged { get; set; }
+    [Parameter] public EventCallback<SourceRefDto> OnSourceSelected { get; set; }
+    [Parameter] public EventCallback<bool> OnAuthorizationFailed { get; set; }
+
+    private List<ChatMessageDto> Messages = [];
+    private string Question = "";
+    private string? PendingQuestion, SendError, LoadError;
+    private bool Sending, LoadingHistory;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ConversationId == activeId && (historyLoadedFor || ConversationId is null)) return;
+        activeId = ConversationId; Messages = []; Question = ""; SendError = null; PendingQuestion = null; pendingClientMessageId = null;
+        if (activeId is not null) await LoadHistoryAsync();
+        historyLoadedFor = true;
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        if (activeId is not { } id) return;
+        LoadingHistory = true; LoadError = null;
+        try { Messages = (await Client.GetAsync(id)).Messages.ToList(); }
+        catch (AssistantException ex) when (ex.IsAuthorizationFailure) { await OnAuthorizationFailed.InvokeAsync(ex.StatusCode == 403); }
+        catch (AssistantException ex) { LoadError = ex.StatusCode == 404 ? "This conversation was not found." : ex.Message; }
+        catch (Exception ex) { LoadError = ApiErrors.Describe(ex); }
+        finally { LoadingHistory = false; }
+    }
+
+    private async Task SendAsync()
+    {
+        var question = Question?.Trim() ?? "";
+        if (question.Length == 0 || Sending) return;
+        Sending = true; SendError = null; PendingQuestion = question;
+        // The same id is reused until the turn succeeds: a retry can never create a second copy of the question or answer.
+        pendingClientMessageId ??= Guid.NewGuid();
+        try
+        {
+            if (activeId is null) { activeId = (await Client.CreateAsync()).Id; }
+            var response = await Client.AskAsync(activeId.Value, new AskRequest(question, pendingClientMessageId.Value));
+            foreach (var message in new[] { response.UserMessage, response.AssistantMessage })
+                if (Messages.All(m => m.Id != message.Id)) Messages.Add(message);
+            Question = ""; PendingQuestion = null; pendingClientMessageId = null; historyLoadedFor = true;
+            await OnConversationChanged.InvokeAsync(activeId.Value);
+        }
+        catch (AssistantException ex) when (ex.IsAuthorizationFailure) { await OnAuthorizationFailed.InvokeAsync(ex.StatusCode == 403); }
+        catch (AssistantException ex) { SendError = ex.Message; }
+        catch (Exception ex) { SendError = ApiErrors.Describe(ex); }
+        finally { Sending = false; }
+    }
+}

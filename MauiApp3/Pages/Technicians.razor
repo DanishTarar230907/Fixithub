@@ -1,0 +1,287 @@
+@page "/coordinator/technicians"
+@attribute [Authorize(Roles = "Coordinator")]
+@using System.ComponentModel.DataAnnotations
+@implements IDisposable
+@inject HttpClient Http
+
+<div class="fx-page-head">
+    <div>
+        <h1>Technicians</h1>
+        <p>Add, update or remove technicians and choose which skills they can be assigned to.</p>
+    </div>
+    <button class="btn btn-primary" @onclick="StartAdd">➕ Add technician</button>
+</div>
+
+<AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+<AlertBox Message="@Notice" Type="success" OnDismiss="() => Notice = null" />
+
+<div class="fx-card mb-3">
+    <div class="row g-2 align-items-center">
+        <div class="col-md-5"><input class="form-control" placeholder="🔍 Search by name" aria-label="Search technicians" value="@Search" @oninput="OnSearchInput" /></div>
+        <div class="col-md-3">
+            <select class="form-select" aria-label="Skill" value="@SkillFilter" @onchange="OnSkillChanged">
+                <option value="">Any skill</option>
+                @foreach (var category in Categories) { <option value="@category.Id">@category.Name</option> }
+            </select>
+        </div>
+        <div class="col-md-3">
+            <select class="form-select" aria-label="Availability" value="@AvailabilityFilter" @onchange="OnAvailabilityChanged">
+                <option value="">Any availability</option>
+                <option value="yes">Available</option>
+                <option value="no">Unavailable</option>
+            </select>
+        </div>
+        <div class="col-md-1 text-end"><button class="btn btn-outline-secondary btn-sm" title="Clear filters" @onclick="ClearFilters">Clear</button></div>
+    </div>
+</div>
+
+<LoadingSpinner IsLoading="Loading" Rows="2" />
+
+@if (!Loading && !LoadFailed)
+{
+    var shown = Items;
+    <p class="muted small">Showing @shown.Count technician@(shown.Count == 1 ? "" : "s")@(ActiveSkill is null ? "" : $" · skill: {ActiveSkill.Name}")</p>
+    @if (shown.Count == 0)
+    {
+        <EmptyState Icon="👷" Title="No technicians match" Message="Adjust the filters or add a new technician.">
+            <button class="btn btn-primary" @onclick="StartAdd">Add technician</button>
+        </EmptyState>
+    }
+    else
+    {
+        <div class="fx-grid cols-2 fx-stagger">
+            @foreach (var item in shown)
+            {
+                <div class="fx-card fx-tech @(item.IsAvailable ? "" : "off")">
+                    <div class="d-flex align-items-center gap-3">
+                        <div class="fx-avatar lg">@Initials(item.DisplayName)</div>
+                        <div class="flex-grow-1">
+                            <h5 class="mb-0">@item.DisplayName</h5>
+                            <div class="muted small">📞 @(string.IsNullOrWhiteSpace(item.PhoneNumber) ? "No phone" : item.PhoneNumber)</div>
+                        </div>
+                        <div class="form-check form-switch m-0" title="Toggle availability">
+                            <input class="form-check-input" type="checkbox" role="switch" checked="@item.IsAvailable" disabled="@(BusyId == item.Id)" @onchange="e => ToggleAvailability(item, (bool)(e.Value ?? false))" aria-label="Available" />
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap gap-1 my-3">
+                        @if (item.CategoryIds.Count == 0) { <span class="muted small">No skills yet</span> }
+                        @foreach (var id in item.CategoryIds)
+                        {
+                            <span class="fx-chip @(Guid.TryParse(SkillFilter, out var f) && f == id ? "hit" : "")">@CategoryName(id)</span>
+                        }
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center">
+                        <span class="fx-badge @(item.IsAvailable ? "st-Completed" : "st-Submitted")">@(item.IsAvailable ? "Available" : "Unavailable")</span>
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-sm btn-outline-primary" @onclick="() => StartEdit(item)">✏️ Edit</button>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteTarget = item">🗑️ Delete</button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}
+
+@if (Editing is not null)
+{
+    <div class="fx-modal-wrap" @onclick="() => Editing = null">
+        <div class="fx-modal" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
+            <h5>@(EditId is null ? "Add technician" : "Edit technician")</h5>
+            <AlertBox Message="@FormError" Type="danger" />
+            <EditForm Model="Editing" OnValidSubmit="Save" novalidate>
+                <DataAnnotationsValidator />
+                <div class="mb-3">
+                    <label class="form-label">Display name</label>
+                    <InputText class="form-control" @bind-Value="Editing.DisplayName" />
+                    <ValidationMessage For="() => Editing.DisplayName" />
+                </div>
+                @if (EditId is null)
+                {
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label">Email (login)</label>
+                            <InputText class="form-control" type="email" @bind-Value="Editing.Email" />
+                            <ValidationMessage For="() => Editing.Email" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">Temporary password</label>
+                            <InputText class="form-control" type="password" autocomplete="new-password" @bind-Value="Editing.Password" />
+                            <ValidationMessage For="() => Editing.Password" />
+                        </div>
+                    </div>
+                }
+                <div class="mb-3">
+                    <label class="form-label">Phone</label>
+                    <InputText class="form-control" @bind-Value="Editing.PhoneNumber" />
+                </div>
+                <div class="form-check form-switch mb-3">
+                    <InputCheckbox class="form-check-input" id="avail" @bind-Value="Editing.IsAvailable" />
+                    <label class="form-check-label" for="avail">Available for assignment</label>
+                </div>
+                <div class="mb-4">
+                    <label class="form-label d-block">Skills</label>
+                    <div class="d-flex flex-wrap gap-2">
+                        @foreach (var category in Categories)
+                        {
+                            var id = category.Id;
+                            var on = Editing.Skills.Contains(id);
+                            <button type="button" class="fx-chip toggle @(on ? "hit" : "")" aria-pressed="@on" @onclick="() => ToggleSkill(id)">@(on ? "✓ " : "")@category.Name</button>
+                        }
+                    </div>
+                </div>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="() => Editing = null">Cancel</button>
+                    <button type="submit" class="btn btn-primary" disabled="@Busy">@(Busy ? "Saving…" : (EditId is null ? "Create technician" : "Save changes"))</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<ConfirmDialog Visible="DeleteTarget is not null" Title="Delete technician?" Message="@($"{DeleteTarget?.DisplayName} will be removed permanently. Technicians with request history cannot be deleted; mark them unavailable instead.")"
+               ConfirmText="Delete" OnConfirmed="Delete" OnCancelled="() => DeleteTarget = null" />
+
+@code {
+    private List<TechnicianDto> Items = [];
+    private List<CategoryDto> Categories = [];
+    private string? Search;
+    private string? SkillFilter;
+    private string? AvailabilityFilter;
+    private TechnicianForm? Editing;
+    private Guid? EditId;
+    private TechnicianDto? DeleteTarget;
+    private Guid? BusyId;
+    private readonly FixItHub.Client.Debouncer debouncer = new();
+    private bool Searching;
+    private bool Loading = true;
+    private bool Busy;
+    private bool LoadFailed;
+    private string? Error;
+    private string? Notice;
+    private string? FormError;
+
+    private CategoryDto? ActiveSkill => Guid.TryParse(SkillFilter, out var id) ? Categories.FirstOrDefault(x => x.Id == id) : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Categories = await Http.GetFromJsonAsync<List<CategoryDto>>("api/management/categories") ?? [];
+            await LoadAsync();
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); LoadFailed = true; }
+        finally { Loading = false; }
+    }
+
+    // All filtering happens on the API: the search text, skill and availability are sent as query parameters.
+    private string BuildUrl()
+    {
+        var query = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Search)) query.Add("search=" + Uri.EscapeDataString(Search.Trim()));
+        if (Guid.TryParse(SkillFilter, out var skill)) query.Add("categoryId=" + skill);
+        if (AvailabilityFilter == "yes") query.Add("available=true");
+        if (AvailabilityFilter == "no") query.Add("available=false");
+        return query.Count == 0 ? "api/management/technicians" : "api/management/technicians?" + string.Join("&", query);
+    }
+
+    private async Task LoadAsync(CancellationToken ct = default) => Items = await Http.GetFromJsonAsync<List<TechnicianDto>>(BuildUrl(), ct) ?? [];
+
+    // Debounced search: wait 300 ms after the last keystroke; a newer search cancels the older request, so stale answers are dropped.
+    private Task OnSearchInput(ChangeEventArgs e) { Search = e.Value?.ToString(); return ReloadAsync(300); }
+    private Task OnSkillChanged(ChangeEventArgs e) { SkillFilter = e.Value?.ToString(); return ReloadAsync(0); }
+    private Task OnAvailabilityChanged(ChangeEventArgs e) { AvailabilityFilter = e.Value?.ToString(); return ReloadAsync(0); }
+
+    private async Task ReloadAsync(int delay)
+    {
+        Searching = true;
+        await debouncer.RunAsync(async ct =>
+        {
+            try { await LoadAsync(ct); Error = null; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+            Searching = false;
+            await InvokeAsync(StateHasChanged);
+        }, delay);
+    }
+
+    private Task ClearFilters() { Search = null; SkillFilter = null; AvailabilityFilter = null; return ReloadAsync(0); }
+    public void Dispose() => debouncer.Dispose();
+
+    private string CategoryName(Guid id) => Categories.FirstOrDefault(x => x.Id == id)?.Name ?? "Unknown";
+    private static string Initials(string name) => string.Concat(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
+
+    private void StartAdd() { EditId = null; FormError = null; Editing = new() { IsNew = true }; }
+
+    private void StartEdit(TechnicianDto item)
+    {
+        EditId = item.Id; FormError = null;
+        Editing = new() { DisplayName = item.DisplayName, PhoneNumber = item.PhoneNumber, IsAvailable = item.IsAvailable, Skills = item.CategoryIds.ToHashSet() };
+    }
+
+    private void ToggleSkill(Guid id) { if (Editing is null) return; if (!Editing.Skills.Remove(id)) Editing.Skills.Add(id); }
+
+    private async Task Save()
+    {
+        if (Editing is null) return;
+        Busy = true; FormError = null;
+        try
+        {
+            using var response = EditId is { } id
+                ? await Http.PutAsJsonAsync($"api/management/technicians/{id}", new { displayName = Editing.DisplayName.Trim(), phoneNumber = Editing.PhoneNumber?.Trim(), isAvailable = Editing.IsAvailable, categoryIds = Editing.Skills.ToArray() })
+                : await Http.PostAsJsonAsync("api/management/technicians", new { displayName = Editing.DisplayName.Trim(), email = Editing.Email.Trim(), password = Editing.Password, phoneNumber = Editing.PhoneNumber?.Trim(), isAvailable = Editing.IsAvailable, categoryIds = Editing.Skills.ToArray() });
+            if (!response.IsSuccessStatusCode) { FormError = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Could not save the technician."); return; }
+            Notice = EditId is null ? "Technician created. They can sign in with the email and temporary password." : "Technician updated.";
+            Editing = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { FormError = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private async Task ToggleAvailability(TechnicianDto item, bool available)
+    {
+        BusyId = item.Id; Error = null;
+        try
+        {
+            using var response = await Http.PutAsJsonAsync($"api/management/technicians/{item.Id}", new { displayName = item.DisplayName, phoneNumber = item.PhoneNumber, isAvailable = available, categoryIds = item.CategoryIds.ToArray() });
+            if (!response.IsSuccessStatusCode) Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Could not update availability.");
+            await LoadAsync();
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { BusyId = null; }
+    }
+
+    private async Task Delete()
+    {
+        var target = DeleteTarget; DeleteTarget = null;
+        if (target is null) return;
+        try
+        {
+            using var response = await Http.DeleteAsync($"api/management/technicians/{target.Id}");
+            if (!response.IsSuccessStatusCode) { Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Could not delete the technician."); return; }
+            Notice = $"{target.DisplayName} was deleted.";
+            await LoadAsync();
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+    }
+
+    private sealed class TechnicianForm : IValidatableObject
+    {
+        public bool IsNew { get; set; }
+        public string DisplayName { get; set; } = "";
+        public string Email { get; set; } = "";
+        public string Password { get; set; } = "";
+        public string? PhoneNumber { get; set; }
+        public bool IsAvailable { get; set; } = true;
+        public HashSet<Guid> Skills { get; set; } = [];
+
+        public IEnumerable<ValidationResult> Validate(ValidationContext context)
+        {
+            if (string.IsNullOrWhiteSpace(DisplayName)) yield return new("Enter a name.", [nameof(DisplayName)]);
+            if (!IsNew) yield break;
+            if (string.IsNullOrWhiteSpace(Email) || !Email.Contains('@')) yield return new("Enter a valid email address.", [nameof(Email)]);
+            if (string.IsNullOrEmpty(Password) || Password.Length < 8) yield return new("Use at least 8 characters.", [nameof(Password)]);
+        }
+    }
+}

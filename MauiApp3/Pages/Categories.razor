@@ -1,0 +1,140 @@
+@page "/coordinator/categories"
+@attribute [Authorize(Roles = "Coordinator")]
+@using System.ComponentModel.DataAnnotations
+@inject HttpClient Http
+
+<div class="fx-page-head">
+    <div>
+        <h1>Service categories</h1>
+        <p>The kinds of work residents can request. Deactivate a category to hide it from new requests.</p>
+    </div>
+    <button class="btn btn-primary" @onclick="StartAdd">➕ Add category</button>
+</div>
+
+<AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+<AlertBox Message="@Notice" Type="success" OnDismiss="() => Notice = null" />
+<LoadingSpinner IsLoading="Loading" Rows="1" />
+
+@if (!Loading && Items.Count == 0 && Error is null)
+{
+    <EmptyState Icon="🗂️" Title="No categories" Message="Add your first service category." />
+}
+else if (Items.Count > 0)
+{
+    <div class="fx-card fx-scroll">
+        <table class="fx-table">
+            <thead><tr><th>Name</th><th>Description</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+            <tbody>
+                @foreach (var item in Items)
+                {
+                    <tr>
+                        <td class="fw-semibold">@item.Name</td>
+                        <td class="muted">@item.Description</td>
+                        <td><span class="fx-badge @(item.IsActive ? "st-Completed" : "st-Submitted")">@(item.IsActive ? "Active" : "Inactive")</span></td>
+                        <td class="text-end text-nowrap">
+                            <button class="btn btn-sm btn-outline-primary" @onclick="() => StartEdit(item)">Edit</button>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteTarget = item">Delete</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (Editing is not null)
+{
+    <div class="fx-modal-wrap" @onclick="CloseEditor">
+        <div class="fx-modal" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
+            <h5>@(EditId is null ? "Add category" : "Edit category")</h5>
+            <AlertBox Message="@FormError" Type="danger" />
+            <EditForm Model="Editing" OnValidSubmit="Save" novalidate>
+                <DataAnnotationsValidator />
+                <div class="mb-3">
+                    <label class="form-label">Name</label>
+                    <InputText class="form-control" @bind-Value="Editing.Name" />
+                    <ValidationMessage For="() => Editing.Name" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Description</label>
+                    <InputTextArea class="form-control" rows="2" @bind-Value="Editing.Description" />
+                </div>
+                <div class="form-check form-switch mb-4">
+                    <InputCheckbox class="form-check-input" id="active" @bind-Value="Editing.IsActive" />
+                    <label class="form-check-label" for="active">Active</label>
+                </div>
+                <div class="d-flex justify-content-end gap-2">
+                    <button type="button" class="btn btn-outline-secondary" @onclick="CloseEditor">Cancel</button>
+                    <button type="submit" class="btn btn-primary" disabled="@Busy">@(Busy ? "Saving…" : "Save")</button>
+                </div>
+            </EditForm>
+        </div>
+    </div>
+}
+
+<ConfirmDialog Visible="DeleteTarget is not null" Title="Delete category?" Message="@($"“{DeleteTarget?.Name}” will be removed. Categories used by requests cannot be deleted; deactivate them instead.")"
+               ConfirmText="Delete" OnConfirmed="Delete" OnCancelled="() => DeleteTarget = null" />
+
+@code {
+    private List<CategoryDto> Items = [];
+    private CategoryForm? Editing;
+    private Guid? EditId;
+    private CategoryDto? DeleteTarget;
+    private bool Loading = true;
+    private bool Busy;
+    private string? Error;
+    private string? Notice;
+    private string? FormError;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try { Items = await Http.GetFromJsonAsync<List<CategoryDto>>("api/management/categories") ?? []; }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Loading = false; }
+    }
+
+    private void StartAdd() { EditId = null; Editing = new(); FormError = null; }
+    private void StartEdit(CategoryDto item) { EditId = item.Id; Editing = new() { Name = item.Name, Description = item.Description, IsActive = item.IsActive }; FormError = null; }
+    private void CloseEditor() { Editing = null; EditId = null; }
+
+    private async Task Save()
+    {
+        if (Editing is null) return;
+        Busy = true; FormError = null;
+        try
+        {
+            // The API model also lists navigation collections as required properties, so send them empty.
+            var body = new { name = Editing.Name.Trim(), description = (Editing.Description ?? "").Trim(), isActive = Editing.IsActive, technicianCategories = Array.Empty<object>(), requests = Array.Empty<object>() };
+            using var response = EditId is { } id ? await Http.PutAsJsonAsync($"api/management/categories/{id}", body) : await Http.PostAsJsonAsync("api/management/categories", body);
+            if (!response.IsSuccessStatusCode) { FormError = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Could not save the category."); return; }
+            Notice = EditId is null ? "Category added." : "Category updated.";
+            CloseEditor();
+            await LoadAsync();
+        }
+        catch (Exception ex) { FormError = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private async Task Delete()
+    {
+        var target = DeleteTarget; DeleteTarget = null;
+        if (target is null) return;
+        try
+        {
+            using var response = await Http.DeleteAsync($"api/management/categories/{target.Id}");
+            if (!response.IsSuccessStatusCode) { Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Could not delete the category."); return; }
+            Notice = "Category deleted.";
+            await LoadAsync();
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+    }
+
+    private sealed class CategoryForm
+    {
+        [Required(ErrorMessage = "Enter a category name.")] [StringLength(60)] public string Name { get; set; } = "";
+        public string? Description { get; set; } = "";
+        public bool IsActive { get; set; } = true;
+    }
+}

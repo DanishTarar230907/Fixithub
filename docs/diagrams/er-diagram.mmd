@@ -1,0 +1,60 @@
+erDiagram
+	ApplicationUser ||--o{ MaintenanceRequest : resident
+	ApplicationUser ||--o{ MaintenanceRequest : technician
+	ApplicationUser ||--o{ WorkUpdate : author
+	ApplicationUser ||--o{ RefreshToken : owns
+	ApplicationUser ||--o{ TechnicianCategory : has
+	ServiceCategory ||--o{ MaintenanceRequest : categorizes
+	ServiceCategory ||--o{ TechnicianCategory : supports
+	MaintenanceRequest ||--o{ WorkUpdate : contains
+	ProcessedOperation }o--|| ApplicationUser : owner
+
+	ApplicationUser {
+		uuid Id PK
+		string Email UK
+		string DisplayName
+		string Role
+		bool IsAvailable
+	}
+	ServiceCategory {
+		uuid Id PK
+		string Name UK
+		string Description
+		bool IsActive
+	}
+	TechnicianCategory {
+		uuid TechnicianId PK,FK
+		uuid CategoryId PK,FK
+	}
+	MaintenanceRequest {
+		uuid Id PK
+		uuid ResidentId FK
+		uuid TechnicianId FK
+		uuid CategoryId FK
+		string Title
+		string Status
+		string Priority
+		datetime SubmittedAtUtc
+	}
+	WorkUpdate {
+		uuid Id PK
+		uuid RequestId FK
+		uuid AuthorId FK
+		string Note
+		int MinutesSpent
+		datetime CreatedAtUtc
+	}
+	RefreshToken {
+		uuid Id PK
+		uuid UserId FK
+		string TokenHash
+		datetime ExpiresAtUtc
+		datetime RevokedAtUtc
+	}
+	ProcessedOperation {
+		uuid OperationId PK
+		uuid OwnerUserId FK
+		string OperationType
+		string ResultJson
+		datetime ProcessedAtUtc
+	}

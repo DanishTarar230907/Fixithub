@@ -1,0 +1,12 @@
+<div class="fx-card fx-empty">
+    <div class="big">@Icon</div>
+    <h5>@Title</h5>
+    <p class="mb-3">@Message</p>
+    @ChildContent
+</div>
+@code {
+    [Parameter] public string Icon { get; set; } = "📭";
+    [Parameter] public string Title { get; set; } = "Nothing here yet";
+    [Parameter] public string? Message { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

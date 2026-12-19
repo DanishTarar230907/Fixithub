@@ -1,0 +1,101 @@
+@inherits LayoutComponentBase
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.TokenStore Tokens
+@inject MauiApp3.Services.CategoryCache CategoryCache
+@inject MauiApp3.Services.INativeNavigation Native
+@inject FixItHub.Application.IReadCacheInvalidator ReadCache
+
+<AuthorizeView>
+    <Authorized>
+        @{
+            var user = context.User;
+            var role = user.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? "";
+            var name = user.Identity?.Name ?? "User";
+            var initials = string.Concat(name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
+        }
+        <div class="fx-shell">
+            <div class="fx-scrim @(menuOpen ? "open" : "")" @onclick="CloseMenu"></div>
+            <aside class="fx-side @(menuOpen ? "open" : "")">
+                <div class="fx-brand"><span class="fx-logo">🔧</span>FixItHub</div>
+                <nav class="fx-nav" @onclick="CloseMenu">
+                    <div class="fx-nav-label">Menu</div>
+                    <NavLink href="/dashboard" Match="NavLinkMatch.All"><span class="ico">🏠</span>Dashboard</NavLink>
+                    @if (role == "Resident")
+                    {
+                        <NavLink href="/resident/requests" Match="NavLinkMatch.All"><span class="ico">📋</span>My requests</NavLink>
+                        <NavLink href="/resident/requests/new" Match="NavLinkMatch.All"><span class="ico">➕</span>New request</NavLink>
+                    }
+                    else if (role == "Technician")
+                    {
+                        <NavLink href="/technician/requests" Match="NavLinkMatch.All"><span class="ico">🛠️</span>My jobs</NavLink>
+                    }
+                    else if (role == "Coordinator")
+                    {
+                        <NavLink href="/coordinator/requests" Match="NavLinkMatch.All"><span class="ico">📋</span>All requests</NavLink>
+                        <NavLink href="/coordinator/categories" Match="NavLinkMatch.All"><span class="ico">🗂️</span>Categories</NavLink>
+                        <NavLink href="/coordinator/technicians" Match="NavLinkMatch.All"><span class="ico">👷</span>Technicians</NavLink>
+                        <NavLink href="/coordinator/reports" Match="NavLinkMatch.All"><span class="ico">📊</span>Reports</NavLink>
+                    }
+                    <div class="fx-nav-label">Assistant</div>
+                    <NavLink href="/assistant" Match="NavLinkMatch.Prefix"><span class="ico">🤖</span>FixItHub Assistant</NavLink>
+                    @if (role != "Coordinator")
+                    {
+                        <div class="fx-nav-label">Offline</div>
+                        <NavLink href="/sync" Match="NavLinkMatch.All"><span class="ico">🔄</span>Sync</NavLink>
+                    }
+                    <div class="fx-nav-label">App</div>
+                    <NavLink href="/diagnostics" Match="NavLinkMatch.All"><span class="ico">📈</span>Read log</NavLink>
+                    <a href="#" @onclick="OpenAbout" @onclick:preventDefault="true"><span class="ico">ℹ️</span>About &amp; diagnostics</a>
+                </nav>
+                <div class="fx-side-foot">Signed in as<br /><strong class="text-white">@name</strong></div>
+            </aside>
+            <div class="fx-main">
+                <header class="fx-top">
+                    <button class="fx-burger" aria-label="Open menu" @onclick="ToggleMenu">☰</button>
+                    <span class="d-none d-md-inline muted">Maintenance workflow</span>
+                    <div class="who ms-auto">
+                        <div class="text-end d-none d-sm-block"><div class="fw-semibold">@name</div><div class="muted small">@role</div></div>
+                        <div class="fx-avatar">@initials</div>
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="Logout">Log out</button>
+                    </div>
+                </header>
+                <main class="fx-content">@Body</main>
+            </div>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <div class="fx-public">
+            <div class="fx-brand"><span class="fx-logo">🔧</span>FixItHub</div>
+            @Body
+            <p class="text-center mt-3"><a href="#" @onclick="OpenAbout" @onclick:preventDefault="true">ℹ️ About &amp; diagnostics</a></p>
+        </div>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private bool menuOpen;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // App start with an existing session (e.g. signed in before the category cache existed): top the cache up in the background.
+        if (await Tokens.GetAsync() is not null) _ = CategoryCache.RefreshAsync();
+    }
+
+    private Task OpenAbout() => Native.OpenAboutAsync();
+    private void ToggleMenu() => menuOpen = !menuOpen;
+    private void CloseMenu() => menuOpen = false;
+
+    private async Task Logout()
+    {
+        var refresh = await Tokens.RefreshAsync();
+        if (!string.IsNullOrWhiteSpace(refresh))
+        {
+            try { await Http.PostAsJsonAsync("api/auth/logout", new RefreshRequest(refresh)); } catch { }
+        }
+        // Clear this user's expiring read data. Unsynchronised drafts / pending operations stay in the owner-keyed queue (see OfflineStore.ClearUserAsync).
+        try { await ReadCache.ClearForCurrentUserAsync(); } catch { }
+        await Tokens.ClearAsync();
+        Navigation.NavigateTo("/login", replace: true);
+    }
+}

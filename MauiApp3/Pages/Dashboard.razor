@@ -1,0 +1,138 @@
+@page "/"
+@page "/dashboard"
+@attribute [Authorize]
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.TokenStore Tokens
+@inject MauiApp3.Services.OfflineStore Store
+
+<div class="fx-hero">
+    <div>
+        <h1>Hello, @FirstName <span class="wave">👋</span></h1>
+        <p>@RoleBlurb</p>
+    </div>
+    @if (Role == "Resident")
+    {
+        <a class="btn btn-light btn-lg" href="/resident/requests/new">➕ New request</a>
+    }
+    else if (Role == "Coordinator")
+    {
+        <a class="btn btn-light btn-lg" href="/coordinator/requests">Review requests →</a>
+    }
+    else if (Role == "Technician")
+    {
+        <a class="btn btn-light btn-lg" href="/technician/requests">Open my jobs →</a>
+    }
+</div>
+
+<AlertBox Message="@Error" Type="danger" />
+<LoadingSpinner IsLoading="Loading" Rows="4" />
+
+@if (!Loading && Error is null)
+{
+    <div class="fx-grid cols-4 mb-4 fx-stagger">
+        <div class="fx-card fx-stat stat-violet"><div class="ico">📋</div><div><div class="num count" style="--to:@Items.Count" aria-label="@Items.Count"></div><div class="lbl">Total requests</div></div></div>
+        <div class="fx-card fx-stat stat-orange"><div class="ico">🕒</div><div><div class="num count" style="--to:@Count(RequestStatus.Submitted)" aria-label="@Count(RequestStatus.Submitted)"></div><div class="lbl">Awaiting assignment</div></div></div>
+        <div class="fx-card fx-stat stat-sky"><div class="ico">🛠️</div><div><div class="num count" style="--to:@(Count(RequestStatus.Assigned) + Count(RequestStatus.InProgress))"></div><div class="lbl">Assigned / in progress</div></div></div>
+        <div class="fx-card fx-stat stat-teal"><div class="ico">✅</div><div><div class="num count" style="--to:@Count(RequestStatus.Completed)" aria-label="@Count(RequestStatus.Completed)"></div><div class="lbl">Completed</div></div></div>
+    </div>
+
+    <div class="fx-split">
+        <div class="fx-card">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h5 class="mb-0">Recent requests</h5>
+                <a href="@ListUrl">View all →</a>
+            </div>
+            @if (Items.Count == 0)
+            {
+                <p class="muted mb-0">No requests yet.</p>
+            }
+            else
+            {
+                <div class="fx-scroll">
+                    <table class="fx-table">
+                        <tbody>
+                            @foreach (var item in Items.OrderByDescending(x => x.SubmittedAtUtc).Take(6))
+                            {
+                                <tr style="cursor:pointer" @onclick="() => Open(item.Id)">
+                                    <td><div class="fw-semibold">@item.Title</div><div class="muted small">@item.Location · @item.Category</div></td>
+                                    <td class="text-end"><StatusBadge Status="item.Status" /></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+
+        <div class="d-flex flex-column gap-3">
+            <div class="fx-card">
+                <h5>Quick actions</h5>
+                <div class="d-grid gap-2">
+                    @if (Role == "Resident")
+                    {
+                        <a class="btn btn-primary" href="/resident/requests/new">Report a new issue</a>
+                        <a class="btn btn-outline-primary" href="/resident/requests">Track my requests</a>
+                    }
+                    else if (Role == "Technician")
+                    {
+                        <a class="btn btn-primary" href="/technician/requests">Open my jobs</a>
+                    }
+                    else if (Role == "Coordinator")
+                    {
+                        <a class="btn btn-primary" href="/coordinator/requests">Assign pending requests</a>
+                        <a class="btn btn-outline-primary" href="/coordinator/reports">View reports</a>
+                        <a class="btn btn-outline-primary" href="/coordinator/technicians">Manage technicians</a>
+                    }
+                </div>
+            </div>
+            @if (Role == "Coordinator" && Report is not null)
+            {
+                <div class="fx-card fx-stat stat-pink"><div class="ico">⏱️</div><div><div class="num count" style="--to:@Report.TotalMinutes"></div><div class="lbl">Total minutes logged</div></div></div>
+            }
+            @if (Role != "Coordinator")
+            {
+                <div class="fx-card">
+                    <h5>Offline queue</h5>
+                    <p class="mb-2">@Pending pending @(Pending == 1 ? "item" : "items") waiting to sync.</p>
+                    <a href="/sync">Open sync →</a>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private List<RequestSummaryDto> Items = [];
+    private ReportDto? Report;
+    private string Role = "";
+    private string FirstName = "";
+    private int Pending;
+    private bool Loading = true;
+    private string? Error;
+
+    private string ListUrl => Role switch { "Technician" => "/technician/requests", "Coordinator" => "/coordinator/requests", _ => "/resident/requests" };
+    private string RoleBlurb => Role switch
+    {
+        "Coordinator" => "Here is the state of all maintenance work.",
+        "Technician" => "Here are the jobs assigned to you.",
+        _ => "Here is the progress of your maintenance requests."
+    };
+    private int Count(RequestStatus status) => Items.Count(x => x.Status == status);
+    private void Open(Guid id) => Navigation.NavigateTo($"/requests/{id}");
+
+    protected override async Task OnInitializedAsync()
+    {
+        var session = await Tokens.GetAsync();
+        Role = session?.Role ?? "";
+        FirstName = (session?.DisplayName ?? "there").Split(' ')[0];
+        try
+        {
+            Items = await Http.GetFromJsonAsync<List<RequestSummaryDto>>("api/requests") ?? [];
+            if (Role == "Coordinator") Report = await Http.GetFromJsonAsync<ReportDto>("api/management/reports");
+            if (session is not null && Guid.TryParse(session.UserId, out var userId)) Pending = (await Store.PendingAsync(userId)).Count;
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Loading = false; }
+    }
+}

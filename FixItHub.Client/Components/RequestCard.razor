@@ -1,0 +1,18 @@
+<article class="fx-card fx-req bar-@Request.Status" role="link" tabindex="0" @onclick="() => OpenDetails.InvokeAsync(Request.Id)" @onkeydown="OnKey">
+    <div class="d-flex justify-content-between align-items-start gap-2">
+        <h5>@Request.Title</h5>
+        <StatusBadge Status="Request.Status" />
+    </div>
+    <div class="meta">📍 @Request.Location &nbsp;·&nbsp; 🗂️ @Request.Category</div>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+        <PriorityBadge Priority="Request.Priority" />
+        @if (!string.IsNullOrWhiteSpace(Request.TechnicianName)) { <span class="muted small">👷 @Request.TechnicianName</span> }
+        else { <span class="muted small">No technician yet</span> }
+    </div>
+    <div class="foot"><span>Submitted @UiHelpers.Ago(Request.SubmittedAtUtc)</span><span class="text-primary fw-semibold">View details <span class="go">→</span></span></div>
+</article>
+@code {
+    [Parameter, EditorRequired] public RequestSummaryDto Request { get; set; } = null!;
+    [Parameter] public EventCallback<Guid> OpenDetails { get; set; }
+    private Task OnKey(KeyboardEventArgs e) => e.Key is "Enter" or " " ? OpenDetails.InvokeAsync(Request.Id) : Task.CompletedTask;
+}

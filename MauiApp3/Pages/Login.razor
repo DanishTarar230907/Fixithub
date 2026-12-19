@@ -1,0 +1,84 @@
+@page "/login"
+@using System.ComponentModel.DataAnnotations
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.TokenStore Tokens
+@inject MauiApp3.Services.CategoryCache Categories
+@inject AuthenticationStateProvider AuthState
+
+<div class="fx-auth-card">
+    <h1>Welcome back</h1>
+    <p class="muted mb-4">Sign in to manage maintenance requests.</p>
+
+    <AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+
+    <EditForm Model="Form" OnValidSubmit="SubmitLogin" novalidate>
+        <DataAnnotationsValidator />
+        <div class="mb-3">
+            <label class="form-label" for="email">Email</label>
+            <InputText id="email" class="form-control" type="email" autocomplete="username" placeholder="you@example.com" @bind-Value="Form.Email" />
+            <ValidationMessage For="() => Form.Email" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="password">Password</label>
+            <div class="input-eye">
+                <InputText id="password" class="form-control" type="@(ShowPassword ? "text" : "password")" autocomplete="current-password" @bind-Value="Form.Password" />
+                <button type="button" tabindex="-1" aria-label="Show or hide password" @onclick="() => ShowPassword = !ShowPassword">@(ShowPassword ? "🙈" : "👁️")</button>
+            </div>
+            <ValidationMessage For="() => Form.Password" />
+        </div>
+        <button class="btn btn-primary w-100 py-2" type="submit" disabled="@Busy">@(Busy ? "Signing in…" : "Sign in")</button>
+    </EditForm>
+
+    <p class="text-center mt-4 mb-2">New resident? <a href="/register">Create an account</a></p>
+
+    <hr />
+    <div class="muted small mb-2">Demo accounts (password <code>Pass123!</code>)</div>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick='() => Fill("coordinator@fixithub.local")'>Coordinator</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick='() => Fill("tech1@fixithub.local")'>Technician</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick='() => Fill("resident1@fixithub.local")'>Resident</button>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+
+    private LoginForm Form { get; set; } = new();
+    private string? Error;
+    private bool Busy;
+    private bool ShowPassword;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var state = await AuthState.GetAuthenticationStateAsync();
+        if (state.User.Identity?.IsAuthenticated == true) Navigation.NavigateTo("/dashboard", replace: true);
+    }
+
+    private void Fill(string email) { Form.Email = email; Form.Password = "Pass123!"; Error = null; }
+
+    private async Task SubmitLogin()
+    {
+        Busy = true; Error = null;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/auth/login", new LoginRequest { Email = Form.Email.Trim(), Password = Form.Password });
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized) { Error = "Invalid email or password."; return; }
+            if (!response.IsSuccessStatusCode) { Error = await FixItHub.Client.ApiErrors.DescribeAsync(response, "Sign in failed."); return; }
+            var token = await response.Content.ReadFromJsonAsync<TokenResponse>();
+            if (token is null) { Error = "The server sent an unexpected response."; return; }
+            await Tokens.SaveAsync(token);
+            await Categories.RefreshAsync(); // best effort: lets residents draft requests offline later
+            var target = !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") ? ReturnUrl : "/dashboard";
+            Navigation.NavigateTo(target, replace: true);
+        }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private sealed class LoginForm
+    {
+        [Required(ErrorMessage = "Enter your email address.")] [EmailAddress(ErrorMessage = "Enter a valid email address.")] public string Email { get; set; } = "";
+        [Required(ErrorMessage = "Enter your password.")] public string Password { get; set; } = "";
+    }
+}

@@ -1,0 +1,19 @@
+flowchart LR
+  subgraph Client["MAUI Blazor Hybrid (Windows / Android)"]
+    UI[Razor components: RequestListView, DataSourceBadge, AssistantChat, ConversationList, ChatMessage, SourceList]
+    RS[IRequestReadService: Logging decorator -> RequestReadService]
+    SEL[Strategy selector: online=Remote, offline=Local]
+    SQ[(SQLite: read cache + sync queue)]
+    UI --> RS --> SEL
+    SEL -->|offline| SQ
+    SEL -->|online| HTTP[HttpClient + JWT handler]
+    HTTP -->|refresh cache| SQ
+  end
+  HTTP -->|HTTPS| API
+  subgraph Server["ASP.NET Core API (Docker locally, Azure in production)"]
+    API[Controllers] --> APP[Application interfaces] --> INF[Infrastructure adapters]
+    INF --> MEM[IMemoryCache: categories]
+    INF --> REDIS[(Redis: coordinator summary)]
+    INF --> PG[(PostgreSQL)]
+    INF --> AI[OpenAI-compatible provider]
+  end

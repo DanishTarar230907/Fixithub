@@ -1,0 +1,118 @@
+@page "/sync"
+@attribute [Authorize]
+@using MauiApp3.Services
+@inject OfflineStore Store
+@inject OfflineSyncService Synchronizer
+@inject TokenStore Tokens
+
+<div class="fx-page-head">
+    <div>
+        <h1>Synchronization</h1>
+        <p>Work saved while offline is sent to the server when you sync. Failed items are retried on the next sync; conflicts are kept here for you to review. Only your own records are shown.</p>
+    </div>
+</div>
+
+<AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+<AlertBox Message="@Summary" Type="@(Failures ? "warning" : "success")" OnDismiss="() => Summary = null" />
+
+<div class="fx-card mb-3"><SyncStatusBadge PendingCount="PendingCount" LastSynchronized="LastSync" Busy="Busy" OnSyncNow="SyncNow" /></div>
+
+@if (Items.Count == 0)
+{
+    <EmptyState Icon="☁️" Title="Nothing to sync" Message="Offline drafts and work notes will appear here." />
+}
+else
+{
+    <div class="fx-card fx-scroll">
+        <table class="fx-table">
+            <thead><tr><th>Operation</th><th>Created</th><th>Status</th><th>Retries</th><th>Details</th></tr></thead>
+            <tbody>
+                @foreach (var item in Items)
+                {
+                    <tr>
+                        <td>@Friendly(item.OperationType)</td>
+                        <td>@item.CreatedAtUtc.ToLocalTime().ToString("g")</td>
+                        <td><span class="fx-badge @StatusClass(item.SyncStatus)">@item.SyncStatus</span></td>
+                        <td>@item.RetryCount</td>
+                        <td class="small">
+                            @if (!string.IsNullOrWhiteSpace(item.LastError))
+                            {
+                                <div class="@(item.SyncStatus == "Conflict" ? "text-warning-emphasis fw-semibold" : "text-danger")">@ErrorText(item)</div>
+                            }
+                            @if (item.SyncStatus is "Conflict" or "Failed" && PayloadText(item) is { } kept)
+                            {
+                                <div class="muted">Your saved text (kept on this device): “@kept”</div>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private List<SyncQueueItem> Items = [];
+    private DateTime? LastSync;
+    private bool Busy;
+    private bool Failures;
+    private string? Error;
+    private string? Summary;
+    private int PendingCount => Items.Count(x => x.SyncStatus is "Pending" or "Failed");
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var session = await Tokens.GetAsync();
+        if (session is not null && Guid.TryParse(session.UserId, out var userId))
+        {
+            Items = await Store.HistoryAsync(userId);
+            LastSync = Store.GetLastSync(userId); // persisted per user, survives app restarts
+        }
+    }
+
+    private async Task SyncNow()
+    {
+        Busy = true; Error = null; Summary = null;
+        try
+        {
+            var result = await Synchronizer.SyncAsync();
+            if (result.Error is not null) Error = result.Error;
+            else
+            {
+                Failures = result.Failed > 0 || result.Conflicts > 0;
+                Summary = $"{result.Synced} synced, {result.Conflicts} conflict(s), {result.Failed} failed.";
+            }
+            await LoadAsync();
+        }
+        catch (Exception ex) { Error = ApiErrors.Describe(ex); }
+        finally { Busy = false; }
+    }
+
+    private static string ErrorText(SyncQueueItem item)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(item.LastError!);
+            if (doc.RootElement.TryGetProperty("error", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.String) return e.GetString()!;
+        }
+        catch { }
+        return item.LastError!;
+    }
+
+    private static string? PayloadText(SyncQueueItem item)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(item.Payload);
+            foreach (var name in new[] { "Note", "Title" })
+                if (doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String) return v.GetString();
+        }
+        catch { }
+        return null;
+    }
+
+    private static string Friendly(string type) => type switch { "ResidentRequestDraft" => "New request draft", "TechnicianWorkNote" => "Work note", _ => type };
+    private static string StatusClass(string status) => status switch { "Synced" => "st-Completed", "Pending" => "st-InProgress", "Conflict" => "st-Assigned", _ => "st-Cancelled" };
+}

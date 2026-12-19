@@ -1,0 +1,39 @@
+<div class="fx-card fx-convos">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="mb-0">Conversations</h5>
+        <button type="button" class="btn btn-sm btn-primary" @onclick="() => OnCreate.InvokeAsync()">＋ New</button>
+    </div>
+    <LoadingSpinner IsLoading="IsLoading" Rows="1" />
+    @if (!IsLoading && Conversations.Count == 0)
+    {
+        <p class="muted small mb-0">No conversations yet. Ask a question to start one.</p>
+    }
+    <ul class="list-unstyled mb-0">
+        @foreach (var c in Conversations)
+        {
+            <li class="fx-convo @(c.Id == SelectedId ? "active" : "")">
+                <button type="button" class="fx-convo-open" @onclick="() => OnSelect.InvokeAsync(c.Id)">
+                    <span class="fw-semibold">@c.Title</span><br /><span class="muted small">@c.UpdatedAtUtc.ToLocalTime().ToString("g")</span>
+                </button>
+                <button type="button" class="btn btn-sm btn-outline-danger" aria-label="Delete conversation @c.Title" @onclick="() => pendingDelete = c">🗑</button>
+            </li>
+        }
+    </ul>
+</div>
+<ConfirmDialog Visible="pendingDelete is not null" Title="Delete this conversation?" Message="@($"“{pendingDelete?.Title}” and its messages will be permanently removed.")" ConfirmText="Delete"
+               OnConfirmed="ConfirmDeleteAsync" OnCancelled="() => pendingDelete = null" />
+@code {
+    private ConversationDto? pendingDelete;
+    [Parameter] public IReadOnlyList<ConversationDto> Conversations { get; set; } = [];
+    [Parameter] public Guid? SelectedId { get; set; }
+    [Parameter] public bool IsLoading { get; set; }
+    [Parameter] public EventCallback<Guid> OnSelect { get; set; }
+    [Parameter] public EventCallback OnCreate { get; set; }
+    [Parameter] public EventCallback<Guid> OnDelete { get; set; }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        var id = pendingDelete?.Id; pendingDelete = null;
+        if (id is { } value) await OnDelete.InvokeAsync(value);
+    }
+}

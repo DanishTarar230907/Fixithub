@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="FixItHub.Api/FixItHub.Api.csproj" />
+  <Project Path="FixItHub.Application/FixItHub.Application.csproj" />
+  <Project Path="FixItHub.Client/FixItHub.Client.csproj" />
+  <Project Path="FixItHub.Domain/FixItHub.Domain.csproj" />
+  <Project Path="FixItHub.Infrastructure/FixItHub.Infrastructure.csproj" />
+  <Project Path="FixItHub.Tests/FixItHub.Tests.csproj" />
+  <Project Path="MauiApp3/MauiApp3.csproj" />
+</Solution>

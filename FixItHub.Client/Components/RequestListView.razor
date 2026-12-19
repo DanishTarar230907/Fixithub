@@ -1,0 +1,108 @@
+@implements IDisposable
+@inject IRequestReadService Reads
+
+<div class="fx-card mb-3">
+    <div class="row g-2">
+        <div class="col-12 col-md-5"><input class="form-control" placeholder="🔍 Search title, location or category" aria-label="Search" value="@Search" @oninput="OnSearchInput" /></div>
+        <div class="col-6 col-md-3">
+            <select class="form-select" aria-label="Status" value="@Status" @onchange="OnStatusChanged">
+                <option value="">All statuses</option>
+                @foreach (var value in Enum.GetValues<RequestStatus>()) { <option value="@value">@UiHelpers.StatusLabel(value)</option> }
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <select class="form-select" aria-label="Priority" value="@PriorityFilter" @onchange="OnPriorityChanged">
+                <option value="">Any priority</option>
+                @foreach (var value in Enum.GetValues<Priority>()) { <option value="@value">@value</option> }
+            </select>
+        </div>
+        <div class="col-12 col-md-2 d-grid"><button class="btn btn-outline-primary" type="button" disabled="@Loading" @onclick="RefreshAsync">↻ Refresh</button></div>
+    </div>
+    @if (Searching) { <div class="muted small mt-2">Searching…</div> }
+</div>
+
+@if (Result is { } result)
+{
+    <div class="mb-3"><DataSourceBadge Source="result.Source" RetrievedAtUtc="result.RetrievedAtUtc" IsStale="result.IsStale" /></div>
+    @if (!string.IsNullOrWhiteSpace(result.Notice) && result.HasData) { <AlertBox Message="@result.Notice" Type="warning" /> }
+}
+
+@if (Error is not null)
+{
+    <AlertBox Message="@Error" Type="danger" />
+    <button class="btn btn-primary mb-3" type="button" @onclick="RetryAsync">Retry</button>
+}
+
+<LoadingSpinner IsLoading="Loading" Rows="4" />
+
+@if (!Loading && Error is null)
+{
+    @if (Items.Count == 0)
+    {
+        @if (HasFilters)
+        {
+            <EmptyState Icon="🔍" Title="No matching requests" Message="Try a different search or clear the filters." />
+        }
+        else
+        {
+            <EmptyState Icon="🧰" Title="@(Result is { HasData: false, Source: DataSource.LocalCache or DataSource.OfflineStale } ? "Nothing saved on this device" : "No requests yet")" Message="@(Result is { HasData: false } && Result.Source != DataSource.Remote ? "You are offline and no requests have been saved on this device yet. Connect once to save them." : EmptyMessage)">
+                @ChildContent
+            </EmptyState>
+        }
+    }
+    else
+    {
+        <div class="fx-grid cols-2 fx-stagger">
+            @foreach (var request in Items) { <RequestCard Request="request" OpenDetails="OnOpen" /> }
+        </div>
+    }
+}
+
+@code {
+    private readonly Debouncer debouncer = new();
+    private ReadResult<IReadOnlyList<RequestSummaryDto>>? Result;
+    private IReadOnlyList<RequestSummaryDto> Items = [];
+    private string? Search, Status, PriorityFilter, Error;
+    private bool Loading = true, Searching;
+
+    [Parameter] public string EmptyMessage { get; set; } = "Nothing has been submitted or assigned yet.";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback<Guid> OnOpen { get; set; }
+    /// <summary>Raised with <c>true</c> for 403 (access denied) and <c>false</c> for 401 (sign in again). The page follows the existing login/access-denied flow.</summary>
+    [Parameter] public EventCallback<bool> OnAuthorizationFailed { get; set; }
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(Search) || !string.IsNullOrEmpty(Status) || !string.IsNullOrEmpty(PriorityFilter);
+    private RequestQuery Query => new(Search, Enum.TryParse<RequestStatus>(Status, out var s) ? s : null, null, Enum.TryParse<Priority>(PriorityFilter, out var p) ? p : null);
+
+    protected override async Task OnInitializedAsync() { await LoadAsync(force: false, CancellationToken.None); }
+
+    private Task OnSearchInput(ChangeEventArgs e) { Search = e.Value?.ToString(); return ReloadAsync(300); }
+    private Task OnStatusChanged(ChangeEventArgs e) { Status = e.Value?.ToString(); return ReloadAsync(0); }
+    private Task OnPriorityChanged(ChangeEventArgs e) { PriorityFilter = e.Value?.ToString(); return ReloadAsync(0); }
+    private Task RetryAsync() => LoadAsync(force: true, CancellationToken.None);
+    /// <summary>Refresh bypasses the client read cache and asks the selected strategy again.</summary>
+    private Task RefreshAsync() => LoadAsync(force: true, CancellationToken.None);
+
+    private async Task ReloadAsync(int delay)
+    {
+        Searching = true;
+        await debouncer.RunAsync(async ct => { await LoadAsync(false, ct); Searching = false; await InvokeAsync(StateHasChanged); }, delay);
+    }
+
+    private async Task LoadAsync(bool force, CancellationToken ct)
+    {
+        Loading = true; Error = null; StateHasChanged();
+        try
+        {
+            var result = await Reads.ListAsync(Query, force, ct);
+            if (ct.IsCancellationRequested) return; // a newer search has started; ignore this stale answer
+            Result = result; Items = result.Data ?? [];
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (ReadAuthorizationException ex) { await OnAuthorizationFailed.InvokeAsync(ex.Forbidden); }
+        catch (Exception ex) { Items = []; Result = null; Error = ex is RemoteReadException ? ex.Message : ApiErrors.Describe(ex); }
+        finally { Loading = false; }
+    }
+
+    public void Dispose() => debouncer.Dispose();
+}

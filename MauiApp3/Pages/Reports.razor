@@ -1,0 +1,59 @@
+@page "/coordinator/reports"
+@attribute [Authorize(Roles = "Coordinator")]
+@inject HttpClient Http
+
+<div class="fx-page-head">
+    <div>
+        <h1>Reports</h1>
+        <p>Workload and performance across all maintenance requests.</p>
+    </div>
+    <button class="btn btn-outline-primary" @onclick="LoadAsync" disabled="@Loading">🔄 Refresh</button>
+</div>
+
+<AlertBox Message="@Error" Type="danger" />
+<LoadingSpinner IsLoading="Loading && Report is null" Rows="4" />
+
+@if (Report is not null)
+{
+    var total = Report.ByStatus.Values.Sum();
+    <div class="fx-grid cols-4 mb-4 fx-stagger">
+        <div class="fx-card fx-stat stat-violet"><div class="ico">📋</div><div><div class="num count" style="--to:@total"></div><div class="lbl">Total requests</div></div></div>
+        <div class="fx-card fx-stat stat-teal"><div class="ico">✅</div><div><div class="num count" style="--to:@Report.ByStatus.GetValueOrDefault("Completed")"></div><div class="lbl">Completed</div></div></div>
+        <div class="fx-card fx-stat stat-orange"><div class="ico">🛠️</div><div><div class="num count" style="--to:@Report.ByStatus.GetValueOrDefault("InProgress")"></div><div class="lbl">In progress</div></div></div>
+        <div class="fx-card fx-stat stat-pink"><div class="ico">⏱️</div><div><div class="num count" style="--to:@Report.TotalMinutes"></div><div class="lbl">Minutes logged (@((Report.TotalMinutes / 60.0).ToString("0.#")) h)</div></div></div>
+    </div>
+
+    <div class="fx-grid cols-2 fx-stagger">
+        <div class="fx-card">
+            <h5>Requests by status</h5>
+            @foreach (var item in Report.ByStatus.OrderByDescending(x => x.Value)) { <Bar Label="@(item.Key == "InProgress" ? "In progress" : item.Key)" Value="item.Value" Max="Max(Report.ByStatus)" /> }
+        </div>
+        <div class="fx-card">
+            <h5>Requests by category</h5>
+            @foreach (var item in Report.ByCategory.OrderByDescending(x => x.Value)) { <Bar Label="@item.Key" Value="item.Value" Max="Max(Report.ByCategory)" /> }
+        </div>
+        <div class="fx-card">
+            <h5>Completed by technician</h5>
+            @if (Report.CompletedByTechnician.Count == 0) { <p class="muted mb-0">No completed work yet.</p> }
+            @foreach (var item in Report.CompletedByTechnician.OrderByDescending(x => x.Value)) { <Bar Label="@item.Key" Value="item.Value" Max="Max(Report.CompletedByTechnician)" /> }
+        </div>
+    </div>
+}
+
+@code {
+    private ReportDto? Report;
+    private bool Loading = true;
+    private string? Error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        Loading = true; Error = null;
+        try { Report = await Http.GetFromJsonAsync<ReportDto>("api/management/reports"); }
+        catch (Exception ex) { Error = FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { Loading = false; }
+    }
+
+    private static int Max(IReadOnlyDictionary<string, int> values) => values.Count == 0 ? 1 : Math.Max(1, values.Values.Max());
+}

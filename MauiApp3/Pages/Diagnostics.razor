@@ -1,0 +1,45 @@
+@page "/diagnostics"
+@attribute [Authorize]
+@implements IDisposable
+@inject IOperationLog Log
+@inject FixItHub.Client.Services.SwitchableNetworkState Network
+
+<div class="fx-page-head">
+    <div>
+        <h1>Read log</h1>
+        <p>Every request read is recorded by the logging decorator: operation, data source, outcome and elapsed time. Use the switch to demonstrate online/offline reads without leaving the network.</p>
+    </div>
+</div>
+
+<div class="fx-card mb-3 d-flex align-items-center gap-3 flex-wrap">
+    <div class="form-check form-switch mb-0">
+        <input class="form-check-input" type="checkbox" id="simulate-offline" checked="@Network.ForceOffline" @onchange="e => { Network.ForceOffline = (bool)(e.Value ?? false); }" />
+        <label class="form-check-label" for="simulate-offline">Simulate offline (use saved data)</label>
+    </div>
+    <span class="muted small">Effective state: <strong>@(Network.IsOnline ? "online" : "offline")</strong></span>
+    <button class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => StateHasChanged()">Reload</button>
+</div>
+
+@if (Entries.Count == 0)
+{
+    <EmptyState Icon="📈" Title="No reads yet" Message="Open the request list to record a read." />
+}
+else
+{
+    <div class="fx-card fx-scroll">
+        <table class="fx-table">
+            <thead><tr><th>Time</th><th>Operation</th><th>Source</th><th>Outcome</th><th>Elapsed</th><th>Detail</th></tr></thead>
+            <tbody>
+                @foreach (var e in Entries)
+                {
+                    <tr><td>@e.AtUtc.ToLocalTime().ToString("T")</td><td>@e.Operation</td><td>@e.Source</td><td>@e.Outcome</td><td>@e.Elapsed.TotalMilliseconds.ToString("0.0") ms</td><td class="muted small">@e.Detail</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<OperationLogEntry> Entries => Log.Recent(100);
+    public void Dispose() { }
+}

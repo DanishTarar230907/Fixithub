@@ -1,0 +1,140 @@
+@page "/resident/requests/new"
+@attribute [Authorize(Roles = "Resident")]
+@using System.ComponentModel.DataAnnotations
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.OfflineStore Store
+@inject IReadCacheInvalidator ReadCache
+@inject MauiApp3.Services.TokenStore Tokens
+
+<div class="fx-page-head">
+    <div>
+        <h1>New maintenance request</h1>
+        <p>Tell us what needs fixing and where.</p>
+    </div>
+</div>
+
+<AlertBox Message="@Message" Type="@MessageType" OnDismiss="() => Message = null" />
+@if (Queued) { <p><a href="/sync">View the offline queue →</a></p> }
+
+<div class="fx-card" style="max-width:720px">
+    <EditForm Model="Form" OnValidSubmit="Save" novalidate>
+        <DataAnnotationsValidator />
+        <div class="mb-3">
+            <label class="form-label" for="title">Title</label>
+            <InputText id="title" class="form-control" placeholder="e.g. Kitchen tap is leaking" @bind-Value="Form.Title" />
+            <ValidationMessage For="() => Form.Title" />
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="desc">Description</label>
+            <InputTextArea id="desc" class="form-control" rows="4" placeholder="What is wrong? When did it start?" @bind-Value="Form.Description" />
+            <ValidationMessage For="() => Form.Description" />
+        </div>
+        <div class="row g-3 mb-3">
+            <div class="col-md-6">
+                <label class="form-label" for="loc">Location</label>
+                <InputText id="loc" class="form-control" placeholder="e.g. Block A room 10" @bind-Value="Form.Location" />
+                <ValidationMessage For="() => Form.Location" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="cat">Category</label>
+                <InputSelect id="cat" class="form-select" @bind-Value="Form.CategoryId" disabled="@(Categories.Count == 0)">
+                    <option value="@Guid.Empty">@(Loading ? "Loading…" : "Select a category")</option>
+                    @foreach (var category in Categories) { <option value="@category.Id">@category.Name</option> }
+                </InputSelect>
+                <ValidationMessage For="() => Form.CategoryId" />
+            </div>
+        </div>
+        <div class="mb-4">
+            <label class="form-label d-block">Priority</label>
+            <div class="btn-group" role="group">
+                @foreach (var value in Enum.GetValues<Priority>())
+                {
+                    <button type="button" class="btn @(Form.Priority == value ? "btn-primary" : "btn-outline-primary")" @onclick="() => Form.Priority = value">@value</button>
+                }
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" type="submit" disabled="@Busy">@(Busy ? "Submitting…" : "Submit request")</button>
+            <a class="btn btn-outline-secondary" href="/resident/requests">Cancel</a>
+        </div>
+    </EditForm>
+</div>
+
+@code {
+    private NewRequestForm Form { get; set; } = new();
+    private List<CategoryDto> Categories = [];
+    private string? Message;
+    private string MessageType = "info";
+    private bool Busy;
+    private bool Loading = true;
+    private bool Queued;
+
+    private bool UsingCachedCategories;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Categories = await Http.GetFromJsonAsync<List<CategoryDto>>("api/categories") ?? [];
+            await Store.SaveCategoriesAsync(Categories);
+        }
+        catch (Exception ex) when (FixItHub.Client.ApiErrors.IsOffline(ex))
+        {
+            // Offline: fall back to the categories saved the last time the server was reachable.
+            Categories = await Store.CategoriesAsync();
+            UsingCachedCategories = Categories.Count > 0;
+            if (Categories.Count > 0) { Message = "You are offline. Using the category list saved on this device; your request will be queued and sent when you sync."; MessageType = "warning"; }
+            else { Message = "You are offline and no category list has been saved yet. Connect once to download it, then you can draft requests offline."; MessageType = "danger"; }
+        }
+        catch (Exception ex)
+        {
+            Message = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound }
+                ? "The server does not support the category list yet. Restart the FixItHub API with the latest build."
+                : FixItHub.Client.ApiErrors.Describe(ex);
+            MessageType = "danger";
+        }
+        finally { Loading = false; }
+    }
+
+    private async Task Save()
+    {
+        Busy = true; Message = null; Queued = false;
+        var request = new CreateRequest(Form.Title.Trim(), Form.Description.Trim(), Form.Location.Trim(), Form.CategoryId, Form.Priority);
+        try
+        {
+            using var response = await Http.PostAsJsonAsync("api/requests", request);
+            if (!response.IsSuccessStatusCode) { Message = await FixItHub.Client.ApiErrors.DescribeAsync(response, "The request could not be submitted."); MessageType = "danger"; return; }
+            await ReadCache.InvalidateRequestAsync(null);
+            var created = await response.Content.ReadFromJsonAsync<RequestDetailDto>();
+            Navigation.NavigateTo(created is null ? "/resident/requests" : $"/requests/{created.Id}");
+        }
+        catch (Exception ex) when (FixItHub.Client.ApiErrors.IsOffline(ex))
+        {
+            var session = await Tokens.GetAsync();
+            if (session is not null && Guid.TryParse(session.UserId, out var ownerId))
+            {
+                await Store.EnqueueAsync(new MauiApp3.Services.SyncQueueItem { OwnerUserId = ownerId, OperationType = "ResidentRequestDraft", Payload = System.Text.Json.JsonSerializer.Serialize(request) });
+                Message = "You are offline. Your request was saved on this device as a draft and is not yet confirmed by the server."; MessageType = "warning"; Queued = true;
+                Form = new();
+            }
+            else { Message = "Sign in again before saving an offline draft."; MessageType = "danger"; }
+        }
+        catch (Exception ex) { Message = FixItHub.Client.ApiErrors.Describe(ex); MessageType = "danger"; }
+        finally { Busy = false; }
+    }
+
+    private sealed class NewRequestForm
+    {
+        [Required(ErrorMessage = "Give the request a short title.")] [StringLength(120, MinimumLength = 3, ErrorMessage = "Title must be 3–120 characters.")] public string Title { get; set; } = "";
+        [Required(ErrorMessage = "Describe the problem.")] [StringLength(1000, ErrorMessage = "Keep the description under 1000 characters.")] public string Description { get; set; } = "";
+        [Required(ErrorMessage = "Say where the problem is.")] [StringLength(120)] public string Location { get; set; } = "";
+        [NotEmptyGuid(ErrorMessage = "Choose a category.")] public Guid CategoryId { get; set; }
+        public Priority Priority { get; set; } = Priority.Normal;
+    }
+
+    private sealed class NotEmptyGuidAttribute : ValidationAttribute
+    {
+        public override bool IsValid(object? value) => value is Guid g && g != Guid.Empty;
+    }
+}

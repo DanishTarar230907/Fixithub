@@ -1,0 +1,16 @@
+<div class="fx-msg @(Message.Role == ChatRole.User ? "fx-msg-user" : "fx-msg-assistant")" data-role="@Message.Role">
+    <div class="fx-msg-meta muted small">@(Message.Role == ChatRole.User ? "You" : "FixItHub Assistant") · @Message.CreatedAtUtc.ToLocalTime().ToString("t")</div>
+    @if (Message.Role == ChatRole.User)
+    {
+        <div class="fx-msg-body" style="white-space:pre-wrap">@Message.Text</div>
+    }
+    else
+    {
+        <div class="fx-msg-body fx-markdown">@((MarkupString)SafeMarkdown.ToHtml(Message.Text))</div>
+        <SourceList Sources="Message.Sources" OnSelected="OnSourceSelected" />
+    }
+</div>
+@code {
+    [Parameter, EditorRequired] public ChatMessageDto Message { get; set; } = null!;
+    [Parameter] public EventCallback<SourceRefDto> OnSourceSelected { get; set; }
+}

@@ -1,0 +1,22 @@
+<span class="fx-datasource" data-source="@Source">
+    <span class="fx-badge @CssClass" title="@Tooltip">@Label</span>
+    <span class="muted small ms-2">Retrieved @RetrievedAtUtc.ToLocalTime().ToString("g")</span>
+    @if (IsStale)
+    {
+        <span class="fx-badge ds-stale ms-2" title="This copy may be out of date">Stale</span>
+    }
+</span>
+@code {
+    [Parameter, EditorRequired] public DataSource Source { get; set; }
+    [Parameter, EditorRequired] public DateTime RetrievedAtUtc { get; set; }
+    [Parameter] public bool IsStale { get; set; }
+
+    private string Label => Source switch { DataSource.Remote => "Remote", DataSource.LocalCache => "Local Cache", _ => "Offline/Stale" };
+    private string CssClass => Source switch { DataSource.Remote => "ds-remote", DataSource.LocalCache => "ds-local", _ => "ds-offline" };
+    private string Tooltip => Source switch
+    {
+        DataSource.Remote => "Loaded from the FixItHub server just now.",
+        DataSource.LocalCache => "Loaded from the copy saved on this device.",
+        _ => "The server could not be reached; showing the last copy saved on this device."
+    };
+}

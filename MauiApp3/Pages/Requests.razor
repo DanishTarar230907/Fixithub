@@ -1,0 +1,46 @@
+@page "/resident/requests"
+@page "/technician/requests"
+@page "/coordinator/requests"
+@attribute [Authorize]
+@inject NavigationManager Navigation
+@inject MauiApp3.Services.TokenStore Tokens
+
+<div class="fx-page-head">
+    <div>
+        <h1>@Title</h1>
+        <p>@Subtitle</p>
+    </div>
+    @if (Role == "Resident")
+    {
+        <a class="btn btn-primary" href="/resident/requests/new">➕ New request</a>
+    }
+</div>
+
+@if (Ready)
+{
+    <RequestListView OnOpen="Open" OnAuthorizationFailed="OnAuthorizationFailed" EmptyMessage="@(Role == "Resident" ? "Report your first maintenance issue to get started." : "Nothing has been assigned or submitted yet.")">
+        @if (Role == "Resident") { <a class="btn btn-primary" href="/resident/requests/new">Report an issue</a> }
+    </RequestListView>
+}
+
+@code {
+    private string Role = "";
+    private bool Ready;
+    private string Title => Role switch { "Technician" => "My jobs", "Coordinator" => "All requests", _ => "My requests" };
+    private string Subtitle => Role switch { "Technician" => "Work assigned to you.", "Coordinator" => "Review, assign and track every request.", _ => "Everything you have reported." };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Role = (await Tokens.GetAsync())?.Role ?? "";
+        Ready = true;
+    }
+
+    private Task Open(Guid id) { Navigation.NavigateTo($"/requests/{id}"); return Task.CompletedTask; }
+
+    // Existing flow: expired session -> login, forbidden -> access-denied page. Cached data is never presented as a successful read.
+    private Task OnAuthorizationFailed(bool forbidden)
+    {
+        Navigation.NavigateTo(forbidden ? "/unauthorized" : "/login", replace: true);
+        return Task.CompletedTask;
+    }
+}

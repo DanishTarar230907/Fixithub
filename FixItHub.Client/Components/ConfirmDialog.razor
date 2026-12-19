@@ -1,0 +1,25 @@
+@if (Visible)
+{
+    <div class="fx-modal-wrap" @onclick="Cancel">
+        <div class="fx-modal" role="dialog" aria-modal="true" @onclick:stopPropagation="true">
+            <h5>@Title</h5>
+            <p class="muted">@Message</p>
+            <div class="d-flex justify-content-end gap-2 mt-4">
+                <button class="btn btn-outline-secondary" @onclick="Cancel">@CancelText</button>
+                <button class="btn @(Danger ? "btn-danger" : "btn-primary")" @onclick="Confirm">@ConfirmText</button>
+            </div>
+        </div>
+    </div>
+}
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public string Title { get; set; } = "Confirm";
+    [Parameter] public string Message { get; set; } = "Are you sure?";
+    [Parameter] public string ConfirmText { get; set; } = "Confirm";
+    [Parameter] public string CancelText { get; set; } = "Cancel";
+    [Parameter] public bool Danger { get; set; } = true;
+    [Parameter] public EventCallback OnConfirmed { get; set; }
+    [Parameter] public EventCallback OnCancelled { get; set; }
+    private Task Confirm() => OnConfirmed.InvokeAsync();
+    private Task Cancel() => OnCancelled.InvokeAsync();
+}

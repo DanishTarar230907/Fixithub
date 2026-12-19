@@ -1,0 +1,22 @@
+<h6>Work history <span class="muted fw-normal">· @TotalMinutes min total</span></h6>
+@if (Updates.Count == 0)
+{
+    <p class="muted mb-0">No work has been logged yet.</p>
+}
+else
+{
+    <ul class="fx-timeline">
+        @foreach (var update in Updates.OrderByDescending(x => x.CreatedAtUtc))
+        {
+            <li>
+                <div><strong>@update.AuthorName</strong> <span class="muted">· @update.MinutesSpent min</span></div>
+                <div>@update.Note</div>
+                <small class="muted">@update.CreatedAtUtc.ToLocalTime().ToString("g")</small>
+            </li>
+        }
+    </ul>
+}
+@code {
+    [Parameter] public IReadOnlyList<WorkUpdateDto> Updates { get; set; } = [];
+    [Parameter] public int TotalMinutes { get; set; }
+}

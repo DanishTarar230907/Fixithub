@@ -1,0 +1,32 @@
+@namespace MauiApp3
+<CascadingAuthenticationState>
+    <Router AppAssembly="@typeof(MauiProgram).Assembly">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(Layout.MainLayout)">
+                <Authorizing>
+                    <div class="fx-public"><LoadingSpinner IsLoading="true" Rows="1" /></div>
+                </Authorizing>
+                <NotAuthorized Context="auth">
+                    @if (auth.User.Identity?.IsAuthenticated == true)
+                    {
+                        <MauiApp3.Pages.Unauthorized />
+                    }
+                    else
+                    {
+                        <RedirectToLogin />
+                    }
+                </NotAuthorized>
+            </AuthorizeRouteView>
+        </Found>
+        <NotFound>
+            <LayoutView Layout="@typeof(Layout.MainLayout)">
+                <div class="fx-card fx-empty">
+                    <div class="big">🧭</div>
+                    <h4>Page not found</h4>
+                    <p>The page you were looking for does not exist.</p>
+                    <a class="btn btn-primary" href="/dashboard">Go to dashboard</a>
+                </div>
+            </LayoutView>
+        </NotFound>
+    </Router>
+</CascadingAuthenticationState>

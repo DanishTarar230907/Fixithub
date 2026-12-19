@@ -1,0 +1,2 @@
+<select class="form-select" value="@SelectedId" @onchange="Changed"><option value="">Select technician</option>@foreach (var technician in Technicians) { <option value="@technician.Id">@technician.DisplayName</option> }</select>
+@code { [Parameter] public IReadOnlyList<TechnicianDto> Technicians { get; set; } = []; [Parameter] public Guid? SelectedId { get; set; } [Parameter] public EventCallback<Guid> OnSelected { get; set; } private Task Changed(ChangeEventArgs args) => Guid.TryParse(args.Value?.ToString(), out var id) ? OnSelected.InvokeAsync(id) : Task.CompletedTask; }

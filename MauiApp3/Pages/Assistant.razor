@@ -1,0 +1,80 @@
+@page "/assistant"
+@page "/assistant/{ConversationId:guid}"
+@attribute [Authorize]
+@inject IAssistantClient Client
+@inject NavigationManager Navigation
+
+<div class="fx-page-head">
+    <div>
+        <h1>🤖 FixItHub Assistant</h1>
+        <p>Ask about your maintenance requests, recorded work or maintenance policy. Answers use only records you are allowed to view and cite their sources.</p>
+    </div>
+</div>
+
+<AlertBox Message="@Error" Type="danger" OnDismiss="() => Error = null" />
+<AlertBox Message="@SourceNotice" Type="info" OnDismiss="() => SourceNotice = null" />
+
+<div class="fx-split fx-assistant">
+    <div>
+        <ConversationList Conversations="Conversations" SelectedId="ConversationId" IsLoading="LoadingList" OnSelect="Open" OnCreate="NewConversation" OnDelete="DeleteAsync" />
+    </div>
+    <div>
+        <AssistantChat ConversationId="ConversationId" OnConversationChanged="OnConversationChanged" OnSourceSelected="OpenSource" OnAuthorizationFailed="OnAuthorizationFailed" />
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid? ConversationId { get; set; }
+    private IReadOnlyList<ConversationDto> Conversations = [];
+    private bool LoadingList = true;
+    private string? Error, SourceNotice;
+
+    protected override Task OnInitializedAsync() => LoadListAsync();
+
+    private async Task LoadListAsync()
+    {
+        try { Conversations = await Client.ListAsync(); Error = null; }
+        catch (AssistantException ex) when (ex.IsAuthorizationFailure) { await OnAuthorizationFailed(ex.StatusCode == 403); }
+        catch (Exception ex) { Error = ex is AssistantException ? ex.Message : FixItHub.Client.ApiErrors.Describe(ex); }
+        finally { LoadingList = false; }
+    }
+
+    private Task Open(Guid id) { Navigation.NavigateTo($"/assistant/{id}"); return Task.CompletedTask; }
+    private Task NewConversation() { Navigation.NavigateTo("/assistant"); return Task.CompletedTask; }
+
+    private async Task OnConversationChanged(Guid id)
+    {
+        await LoadListAsync();
+        if (ConversationId != id) Navigation.NavigateTo($"/assistant/{id}", replace: true);
+    }
+
+    private async Task DeleteAsync(Guid id)
+    {
+        try
+        {
+            await Client.DeleteAsync(id);
+            await LoadListAsync();
+            if (ConversationId == id) Navigation.NavigateTo("/assistant");
+        }
+        catch (Exception ex) { Error = ex is AssistantException ? ex.Message : FixItHub.Client.ApiErrors.Describe(ex); }
+    }
+
+    // Following a citation: the server rechecks access to the record now, not when the answer was written.
+    private async Task OpenSource(SourceRefDto source)
+    {
+        try
+        {
+            var detail = await Client.GetSourceAsync(source.Id);
+            if (detail.RequestId is { } requestId) Navigation.NavigateTo($"/requests/{requestId}");
+            else SourceNotice = $"{detail.Title}: {detail.Text}";
+        }
+        catch (AssistantException ex) when (ex.StatusCode == 404) { SourceNotice = "That source is no longer available to you."; }
+        catch (AssistantException ex) { Error = ex.Message; }
+    }
+
+    private Task OnAuthorizationFailed(bool forbidden)
+    {
+        Navigation.NavigateTo(forbidden ? "/unauthorized" : "/login", replace: true);
+        return Task.CompletedTask;
+    }
+}
